@@ -9,7 +9,11 @@ const vaccinationRecordSchema = new mongoose.Schema({
   patient: { type: mongoose.Schema.Types.ObjectId, ref: 'Patient', required: true, index: true },
   client:  { type: mongoose.Schema.Types.ObjectId, ref: 'Client' }, // denormalised for fast client-history queries
 
-  vaccineName: { type: String, required: true, trim: true, maxlength: 150 },
+  // What kind of preventive care this is. Old records have no kind = vaccination.
+  kind: { type: String, enum: ['vaccination', 'deworming', 'ectoparasite'], default: 'vaccination' },
+  vaccineName: { type: String, required: true, trim: true, maxlength: 150 }, // vaccine or product name
+  doseGiven:   { type: String, trim: true, maxlength: 100 },                 // e.g. "1 tab", "2 ml"
+  batchNo:     { type: String, trim: true, maxlength: 60 },
   dateGiven:   { type: Date, default: Date.now },
   nextDueDate: { type: Date, index: true },
 

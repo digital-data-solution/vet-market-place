@@ -82,7 +82,9 @@ async function runPracticeReminders() {
   for (const v of vaccinations) {
     addItem(v.vet, v.client, {
       patientName: v.patient?.name || 'Patient',
-      label: `${v.vaccineName} vaccination`,
+      label: v.kind === 'deworming' ? `${v.vaccineName} deworming`
+        : v.kind === 'ectoparasite' ? `${v.vaccineName} flea/tick treatment`
+        : `${v.vaccineName} vaccination`,
       dueDateStr: fmtDate(v.nextDueDate),
     });
   }

@@ -20,6 +20,7 @@ import User from '../models/User.js';
 import logger from '../lib/logger.js';
 import { resolveTier, nextTier } from '../config/plans.js';
 import { logActivity } from '../lib/activityLogger.js';
+import { buildTreatmentFields } from '../lib/clinicalRecord.js';
 
 const PAYSTACK_BASE   = process.env.PAYSTACK_BASE       || 'https://api.paystack.co';
 const PAYSTACK_SECRET = process.env.PAYSTACK_SECRET_KEY || '';
@@ -343,7 +344,7 @@ export const createPatient = async (req, res) => {
     const patient = await Patient.create({
       vet: ctx.userId,
       client: clientId,
-      ...pick(req.body, ['name', 'species', 'breed', 'sex', 'dob', 'weightKg', 'color', 'microchipId', 'photo', 'notes']),
+      ...pick(req.body, PATIENT_FIELDS),
       createdByName: ctx.actorName,
     });
     res.status(201).json({ success: true, data: patient });
@@ -366,7 +367,14 @@ export const getPatient = async (req, res) => {
       LabResult.find({ patient: patient._id, vet: ctx.userId }).sort({ performedAt: -1 }).lean(),
     ]);
 
-    res.json({ success: true, data: { ...patient, treatments, vaccinations, labResults } });
+    // Clinic letterhead for printed case summaries / prescriptions.
+    const p = ctx.professional;
+    const clinic = p ? {
+      name: p.businessName || p.name, vetName: p.name,
+      address: p.address, phone: p.phone, email: p.email, vcnNumber: p.vcnNumber,
+    } : null;
+
+    res.json({ success: true, data: { ...patient, treatments, vaccinations, labResults, clinic } });
   } catch (error) {
     logger.error('Get patient error', { error: error.message });
     res.status(500).json({ success: false, message: 'Failed to load patient.' });
@@ -379,7 +387,7 @@ export const updatePatient = async (req, res) => {
   try {
     const patient = await Patient.findOneAndUpdate(
       { _id: req.params.id, vet: ctx.userId },
-      { $set: pick(req.body, ['name', 'species', 'breed', 'sex', 'dob', 'weightKg', 'color', 'microchipId', 'photo', 'notes', 'isActive']) },
+      { $set: pick(req.body, [...PATIENT_FIELDS, 'isActive']) },
       { new: true },
     );
     if (!patient) return res.status(404).json({ success: false, message: 'Patient not found.' });
@@ -410,6 +418,8 @@ export const deletePatient = async (req, res) => {
   }
 };
 
+const PATIENT_FIELDS = ['name', 'species', 'breed', 'sex', 'neutered', 'dob', 'weightKg', 'color', 'microchipId', 'photo', 'allergies', 'isGroup', 'groupCount', 'diet', 'notes'];
+
 // ─────────────────────────────────────────────────────────────────────────────
 // TREATMENT RECORDS
 // ─────────────────────────────────────────────────────────────────────────────
@@ -422,9 +432,14 @@ export const createTreatment = async (req, res) => {
 
     const record = await TreatmentRecord.create({
       vet: ctx.userId, patient: patient._id, client: patient.client,
-      ...pick(req.body, ['date', 'reason', 'diagnosis', 'treatment', 'medications', 'weightKg', 'notes', 'followUpDate']),
+      ...buildTreatmentFields(req.body, patient.weightKg),
       createdByName: ctx.actorName,
     });
+    // The newest weight on a visit becomes the patient's current weight.
+    if (record.weightKg) {
+      const later = await TreatmentRecord.exists({ patient: patient._id, vet: ctx.userId, date: { $gt: record.date }, weightKg: { $gt: 0 } });
+      if (!later) await Patient.updateOne({ _id: patient._id }, { $set: { weightKg: record.weightKg } });
+    }
     res.status(201).json({ success: true, data: record });
   } catch (error) {
     logger.error('Create treatment error', { error: error.message });
@@ -436,10 +451,19 @@ export const updateTreatment = async (req, res) => {
   const ctx = await requireVet(req, res, { perm: 'clinical' });
   if (!ctx) return;
   try {
+    const existing = await TreatmentRecord.findOne({ _id: req.params.id, vet: ctx.userId })
+      .populate('patient', 'weightKg').lean();
+    if (!existing) return res.status(404).json({ success: false, message: 'Treatment record not found.' });
+
+    const fields = buildTreatmentFields(req.body, existing.weightKg ?? existing.patient?.weightKg);
+    // Only a CHANGED follow-up date should make its reminder fire again.
+    if (fields.followUpDate !== undefined) {
+      const before = existing.followUpDate ? new Date(existing.followUpDate).getTime() : null;
+      const after = fields.followUpDate ? new Date(fields.followUpDate).getTime() : null;
+      if (before !== after) fields.followUpReminderSentAt = null;
+    }
     const record = await TreatmentRecord.findOneAndUpdate(
-      { _id: req.params.id, vet: ctx.userId },
-      { $set: pick(req.body, ['date', 'reason', 'diagnosis', 'treatment', 'medications', 'weightKg', 'notes', 'followUpDate']) },
-      { new: true },
+      { _id: req.params.id, vet: ctx.userId }, { $set: fields }, { new: true, runValidators: true },
     );
     if (!record) return res.status(404).json({ success: false, message: 'Treatment record not found.' });
     res.json({ success: true, data: record });
@@ -522,11 +546,13 @@ export const deleteLabResult = async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // VACCINATION RECORDS
 // ─────────────────────────────────────────────────────────────────────────────
+const VACCINATION_FIELDS = ['kind', 'vaccineName', 'dateGiven', 'nextDueDate', 'doseGiven', 'batchNo', 'notes'];
+
 export const createVaccination = async (req, res) => {
   const ctx = await requireVet(req, res, { perm: 'clinical' });
   if (!ctx) return;
   const { vaccineName } = req.body;
-  if (!vaccineName || !vaccineName.trim()) return res.status(400).json({ success: false, message: 'Vaccine name is required.' });
+  if (!vaccineName || !String(vaccineName).trim()) return res.status(400).json({ success: false, message: 'Vaccine or product name is required.' });
 
   try {
     const patient = await Patient.findOne({ _id: req.params.patientId, vet: ctx.userId });
@@ -534,7 +560,7 @@ export const createVaccination = async (req, res) => {
 
     const record = await VaccinationRecord.create({
       vet: ctx.userId, patient: patient._id, client: patient.client,
-      ...pick(req.body, ['vaccineName', 'dateGiven', 'nextDueDate', 'notes']),
+      ...pick(req.body, VACCINATION_FIELDS),
       createdByName: ctx.actorName,
     });
     res.status(201).json({ success: true, data: record });
@@ -550,7 +576,7 @@ export const updateVaccination = async (req, res) => {
   try {
     const record = await VaccinationRecord.findOneAndUpdate(
       { _id: req.params.id, vet: ctx.userId },
-      { $set: pick(req.body, ['vaccineName', 'dateGiven', 'nextDueDate', 'notes']) },
+      { $set: pick(req.body, VACCINATION_FIELDS) },
       { new: true },
     );
     if (!record) return res.status(404).json({ success: false, message: 'Vaccination record not found.' });

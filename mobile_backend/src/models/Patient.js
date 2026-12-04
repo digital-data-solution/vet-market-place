@@ -11,12 +11,19 @@ const patientSchema = new mongoose.Schema({
   species: { type: String, trim: true, maxlength: 60 }, // free text: dog, cat, rabbit, bird...
   breed:   { type: String, trim: true, maxlength: 100 },
   sex:     { type: String, enum: ['male', 'female', 'unknown'], default: 'unknown' },
+  neutered: { type: Boolean, default: undefined }, // spayed / castrated
   dob:     { type: Date },
   weightKg:    { type: Number, min: 0 },
   color:       { type: String, trim: true, maxlength: 100 },
   microchipId: { type: String, trim: true, maxlength: 60 },
   photo:       { type: String, trim: true }, // Cloudinary URL, uploaded via existing /api/upload
 
+  // Shown as a red alert on the patient card and printed on every prescription.
+  allergies: { type: String, trim: true, maxlength: 500 },
+  // Farm/poultry: the record can be a whole flock or herd, not one animal.
+  isGroup:    { type: Boolean, default: false },
+  groupCount: { type: Number, min: 0 },
+  diet: { type: String, trim: true, maxlength: 300 },
   notes: { type: String, trim: true, maxlength: 1000 },
 
   // Who registered this record (owner or a staff member) — hospital-flow
