@@ -81,6 +81,8 @@ import Professional  from './models/Professional.js';
 import User          from './models/User.js';
 import Shop          from './models/Shop.js';
 import Subscription  from './models/Subscription.js';
+import { planGrant, applyGrant } from './api/admin.grantSubscription.js';
+import logger        from './lib/logger.js';
 import SupportThread from './models/SupportThread.js';
 import Listing       from './models/Listing.js';
 import BlogPost      from './models/BlogPost.js';
@@ -493,30 +495,21 @@ app.post('/api/admin/users/resync-verification', adminProtect, requireModule('us
   }
 });
 
-// Grant / extend subscription manually
+// Grant / extend subscription manually — the right kind per role (pet owner
+// Premium, professional plan, and/or Business Suite tier). See
+// api/admin.grantSubscription.js for why the old version did nothing for vets.
 app.post('/api/admin/users/:id/grant-subscription', adminProtect, requireModule('users'), async (req, res) => {
   try {
-    const { days = 30, plan = 'user_premium' } = req.body;
-    const d = Math.max(1, Math.min(365, parseInt(days, 10)));
-    const user = await User.findById(req.params.id);
+    const user = await User.findById(req.params.id).select('role subscription plan businessAddon email');
     if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
-    const now = new Date();
-    const base = user.subscription?.endDate && user.subscription?.status === 'active' && user.subscription.endDate > now
-      ? new Date(user.subscription.endDate)
-      : now;
-    const newEnd = new Date(base.getTime() + d * 86400000);
-    await User.findByIdAndUpdate(req.params.id, {
-      $set: {
-        'subscription.plan': plan,
-        'subscription.status': 'active',
-        'subscription.startDate': now,
-        'subscription.endDate': newEnd,
-        'subscription.isActive': true,
-      },
-    });
-    return res.json({ success: true, message: `Subscription granted: ${d} days (expires ${newEnd.toLocaleDateString('en-NG')}).` });
+    const grant = planGrant({ role: user.role, days: req.body.days, plan: req.body.plan, suiteTier: req.body.suiteTier });
+    if (grant.error) return res.status(400).json({ success: false, message: grant.error });
+    const result = await applyGrant({ user, grant, Subscription, User, adminRef: 'dash' });
+    logger.info('Admin granted subscription', { admin: req.admin?.email || req.admin?.id, email: user.email, role: user.role, ...grant, ref: result.ref });
+    return res.json({ success: true, message: result.message });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    logger.error('grant-subscription error', { error: error.message });
+    return res.status(500).json({ success: false, message: 'Could not grant the subscription.' });
   }
 });
 

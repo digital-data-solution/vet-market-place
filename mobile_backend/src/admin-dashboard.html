@@ -1312,18 +1312,23 @@
   <div class="modal">
     <h3>Grant Subscription</h3>
     <p style="font-size:13px;color:#64748B;margin-bottom:14px" id="grant-sub-name"></p>
-    <div class="field">
-      <label>Plan</label>
-      <select id="grant-sub-plan">
-        <option value="user_premium">User Premium (Pet Owner)</option>
-        <option value="basic">Basic (Professional)</option>
-        <option value="starter">Starter (Professional)</option>
-        <option value="pro">Pro (Professional)</option>
+    <div class="field" id="grant-sub-plan-field">
+      <label id="grant-sub-plan-label">Plan</label>
+      <select id="grant-sub-plan"></select>
+    </div>
+    <div class="field" id="grant-sub-suite-field" style="display:none">
+      <label>Business Suite plan (Practice Records, products, staff)</label>
+      <select id="grant-sub-suite">
+        <option value="">— none —</option>
+        <option value="starter">Starter (50 patients, 3 staff)</option>
+        <option value="clinic" selected>Clinic (300 patients, 8 staff)</option>
+        <option value="hospital">Hospital (3,000 patients, 40 staff)</option>
+        <option value="enterprise">Enterprise (unlimited)</option>
       </select>
     </div>
     <div class="field">
       <label>Days to grant</label>
-      <input type="number" id="grant-sub-days" value="30" min="1" max="365" />
+      <input type="number" id="grant-sub-days" value="30" min="1" max="730" />
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="closeModal('grant-sub-modal')">Cancel</button>
@@ -2195,7 +2200,7 @@ async function loadUsers() {
       <td>${fmt(u.createdAt)}</td>
       <td style="white-space:nowrap">
         <button class="btn btn-ghost btn-sm" onclick="openRoleModal('${u._id}','${u.name||u.email||''}','${u.role}')">Role</button>
-        <button class="btn btn-primary btn-sm" onclick="openGrantSubModal('${u._id}','${u.name||u.email||''}')">Grant Sub</button>
+        <button class="btn btn-primary btn-sm" onclick="openGrantSubModal('${u._id}','${u.name||u.email||''}','${u.role||''}')">Grant Sub</button>
         <button class="btn btn-danger  btn-sm" onclick="deleteUser('${u._id}','${u.name||u.email||''}')">Delete</button>
       </td>
     </tr>`).join('');
@@ -2231,8 +2236,15 @@ async function resyncVerification() {
   else toast(r?.body?.message || 'Re-sync failed.', 'error');
 }
 
-function openGrantSubModal(id, name) {
-  document.getElementById('grant-sub-name').textContent = name;
+function openGrantSubModal(id, name, role) {
+  const isOwner = !role || role === 'pet_owner' || role === 'user';
+  document.getElementById('grant-sub-name').textContent = `${name} · ${role || 'pet_owner'}`;
+  document.getElementById('grant-sub-plan-label').textContent = isOwner ? 'Plan' : 'Professional listing plan';
+  document.getElementById('grant-sub-plan').innerHTML = isOwner
+    ? '<option value="user_premium">User Premium (Pet Owner)</option>'
+    : '<option value="">— none —</option><option value="basic">Basic</option><option value="starter" selected>Starter</option><option value="pro">Pro</option>';
+  document.getElementById('grant-sub-suite-field').style.display = isOwner ? 'none' : '';
+  document.getElementById('grant-sub-suite').value = isOwner ? '' : 'clinic';
   document.getElementById('grant-sub-days').value = 30;
   document.getElementById('grant-sub-save-btn').onclick = () => grantSubscription(id);
   document.getElementById('grant-sub-modal').style.display = 'flex';
@@ -2241,8 +2253,9 @@ function openGrantSubModal(id, name) {
 async function grantSubscription(userId) {
   const days = parseInt(document.getElementById('grant-sub-days').value, 10);
   const plan = document.getElementById('grant-sub-plan').value;
+  const suiteTier = document.getElementById('grant-sub-suite').value;
   if (!days || days < 1) { toast('Enter a valid number of days', 'error'); return; }
-  const r = await api('POST', `/api/admin/users/${userId}/grant-subscription`, { days, plan });
+  const r = await api('POST', `/api/admin/users/${userId}/grant-subscription`, { days, plan: plan || undefined, suiteTier: suiteTier || undefined });
   closeModal('grant-sub-modal');
   if (r?.ok) { toast(r.body?.message || 'Subscription granted!'); loadUsers(); }
   else toast(r?.body?.message || 'Failed to grant subscription', 'error');
