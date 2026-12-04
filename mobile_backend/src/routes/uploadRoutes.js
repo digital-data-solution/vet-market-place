@@ -21,7 +21,7 @@ import multer  from 'multer';
 
 import { protect }                                  from '../middlewares/authMiddleware.js';
 import businessAuth                                 from '../middlewares/businessAuth.js';
-import { uploadToCloudinary, deleteFromCloudinary } from '../lib/cloudinaryUpload.js';
+import { uploadToCloudinary, deleteFromCloudinary, uploadClinicalFile } from '../lib/cloudinaryUpload.js';
 import User                                         from '../models/User.js';
 import cache                                        from '../lib/cache.js';
 // Canonical per-role/per-plan gallery limits — shared with jobs/mediaCleanup.js.
@@ -165,6 +165,44 @@ router.post('/asset', businessAuth, singleImage('image'), async (req, res) => {
   } catch (error) {
     console.error('Asset upload error:', error);
     return res.status(500).json({ success: false, message: error.message || 'Failed to upload.' });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /api/upload/clinical-file   (field "file")
+// Visit attachments for Practice Records: photos, short videos (gait, seizure)
+// and documents (lab PDFs, referral letters). Same dual auth as /asset.
+// Images/PDFs up to 10 MB, videos up to 25 MB (memory storage on a small box).
+// ─────────────────────────────────────────────────────────────────────────────
+export const CLINICAL_MIME = /^(image\/|video\/|application\/pdf$|application\/msword$|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document$|text\/plain$)/;
+const clinicalUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => (CLINICAL_MIME.test(file.mimetype) ? cb(null, true)
+    : cb(new Error('Only photos, videos, PDF or Word documents can be attached.'))),
+});
+
+router.post('/clinical-file', businessAuth, (req, res, next) => {
+  clinicalUpload.single('file')(req, res, (err) => {
+    if (!err) return next();
+    const msg = err.code === 'LIMIT_FILE_SIZE' ? 'File is too large. Videos up to 25 MB, other files up to 10 MB.' : err.message || 'File upload error.';
+    return res.status(400).json({ success: false, message: msg });
+  });
+}, async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, message: 'No file provided.' });
+    if (!req.file.mimetype.startsWith('video/') && req.file.size > 10 * 1024 * 1024) {
+      return res.status(400).json({ success: false, message: 'File is too large. Photos and documents up to 10 MB.' });
+    }
+    const ownerId = req.businessOwnerId || req.user?._id;
+    if (!ownerId) return res.status(401).json({ success: false, message: 'Not authorized.' });
+    const result = await uploadClinicalFile(req.file.buffer, {
+      folder: `visit-files/${ownerId}`, mimetype: req.file.mimetype, originalName: req.file.originalname,
+    });
+    return res.status(200).json({ success: true, url: result.url, kind: result.kind, message: 'Uploaded.' });
+  } catch (error) {
+    console.error('Clinical file upload error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to upload the file.' });
   }
 });
 

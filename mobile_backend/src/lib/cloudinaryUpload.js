@@ -119,3 +119,26 @@ export async function deleteFromCloudinary(urlOrPublicId, resourceType = 'image'
     return false;
   }
 }
+/**
+ * Upload a clinical file as-is (no resizing): photos → image, videos → video,
+ * PDFs and other documents → raw (raw delivery works even when the Cloudinary
+ * account blocks PDF delivery as images).
+ * @returns {Promise<{ url: string, publicId: string, kind: 'image'|'video'|'document' }>}
+ */
+export async function uploadClinicalFile(fileBuffer, { folder, mimetype, originalName }) {
+  const kind = mimetype.startsWith('image/') ? 'image' : mimetype.startsWith('video/') ? 'video' : 'document';
+  const resourceType = kind === 'document' ? 'raw' : kind;
+  const opts = { folder, resource_type: resourceType };
+  // raw files keep their extension only if it is part of the public_id.
+  if (kind === 'document') {
+    const ext = (originalName || '').split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'pdf';
+    opts.public_id = `doc-${Date.now()}-${Math.round(Math.random() * 1e6)}.${ext}`;
+  }
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(opts, (error, result) => {
+      if (error) return reject(error);
+      resolve({ url: result.secure_url, publicId: result.public_id, kind });
+    });
+    stream.end(fileBuffer);
+  });
+}
