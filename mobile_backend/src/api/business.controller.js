@@ -26,6 +26,8 @@ import TreatmentRecord from '../models/TreatmentRecord.js';
 import Patient from '../models/Patient.js';
 import Client from '../models/Client.js';
 import logger from '../lib/logger.js';
+import CreditNote from '../models/CreditNote.js';
+import { zatcaQr, nextInvoiceNo, newInvoiceUuid, zatcaReadiness } from '../lib/zatca.js';
 import { logActivity } from '../lib/activityLogger.js';
 import { signStaffToken } from '../lib/staffToken.js';
 import { resolveTier, nextTier } from '../config/plans.js';
@@ -771,7 +773,13 @@ export const createSale = async (req, res) => {
 
     // Apply the business's own tax settings (self-service, per BusinessProfile).
     // Exclusive → tax adds on top; inclusive → tax already inside `base`.
-    const profile = await BusinessProfile.findOne({ owner: ctx.userId }).select('tax').lean();
+    const profile = await BusinessProfile.findOne({ owner: ctx.userId }).select('tax zatca headerName').lean();
+    // Saudi ZATCA: refuse to issue a non-compliant tax invoice once switched on.
+    const zatcaOn = !!profile?.zatca?.enabled;
+    if (zatcaOn) {
+      const missing = zatcaReadiness(profile);
+      if (missing.length) return res.status(400).json({ success: false, code: 'ZATCA_NOT_READY', message: `Saudi e-invoicing is on but these are missing in Receipt Settings: ${missing.join(', ')}.` });
+    }
     const tx = profile?.tax || {};
     const rate = tx.enabled && Number(tx.rate) > 0 ? Number(tx.rate) : 0;
     let taxAmount = 0;
@@ -804,7 +812,16 @@ export const createSale = async (req, res) => {
     const paidNow = req.body.amountPaid !== undefined
       ? Math.max(0, Math.min(Number(req.body.amountPaid) || 0, total))
       : (method === 'credit' ? 0 : total);
+    let zatcaFields = {};
+    if (zatcaOn) {
+      const issuedAt = new Date();
+      zatcaFields = {
+        invoiceNo: await nextInvoiceNo(ctx.userId), invoiceUuid: newInvoiceUuid(),
+        zatca: { issuedAt, qr: zatcaQr({ sellerName: profile.zatca.sellerNameAr || profile.headerName, vatNumber: profile.tax.number, timestamp: issuedAt, total, vatAmount: taxAmount }) },
+      };
+    }
     const sale = await Sale.create({
+      ...zatcaFields,
       owner: ctx.userId, items: lineItems, subtotal, discount, tax: taxSnapshot, total, costTotal,
       serviceItems: services.lines.length ? services.lines : undefined,
       patient: links.patient, client: links.client, treatment: links.treatment,
@@ -837,6 +854,63 @@ export const createSale = async (req, res) => {
     for (const done of decremented) await Product.updateOne({ _id: done.product, owner: ctx.userId }, { $inc: { quantity: done.quantity } }).catch(() => {});
     logger.error('Create sale error', { error: error.message });
     res.status(500).json({ success: false, message: 'Failed to record sale.' });
+  }
+};
+
+// POST /sales/:id/credit-note { reason, refund? } — reverse a whole invoice.
+// Issued invoices are never edited or deleted; a credit note cancels one
+// (ZATCA requires this in Saudi Arabia; it is good bookkeeping everywhere).
+// Stock is NOT put back automatically — use Stock adjust if goods returned.
+export const createCreditNote = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  if (ctx.staff) return res.status(403).json({ success: false, message: 'Only the owner can cancel an invoice.' });
+  try {
+    const reason = String(req.body?.reason || '').trim().slice(0, 300);
+    if (reason.length < 3) return res.status(400).json({ success: false, message: 'Give a reason for the credit note.' });
+    const sale = await Sale.findOne({ _id: req.params.id, owner: ctx.userId });
+    if (!sale) return res.status(404).json({ success: false, message: 'Sale not found.' });
+    if (sale.creditNote) return res.status(409).json({ success: false, message: 'This invoice already has a credit note.' });
+    const refund = Math.max(0, Math.min(Number(req.body?.refund) || 0, sale.amountPaid || 0));
+
+    const profile = await BusinessProfile.findOne({ owner: ctx.userId }).select('tax zatca headerName').lean();
+    const zatcaOn = !!(profile?.zatca?.enabled && sale.invoiceNo);
+    const issuedAt = new Date();
+    const lines = [
+      ...(sale.serviceItems || []).map((x) => ({ name: x.name, quantity: x.quantity, unitPrice: x.unitPrice, lineTotal: x.lineTotal })),
+      ...(sale.items || []).map((x) => ({ name: x.productName, quantity: x.quantity, unitPrice: x.unitPrice, lineTotal: x.lineTotal })),
+    ];
+    const actor = await actorFor(ctx, req);
+    const cn = await CreditNote.create({
+      owner: ctx.userId, sale: sale._id, saleInvoiceNo: sale.invoiceNo || null, reason, lines,
+      subtotal: sale.subtotal, discount: sale.discount || 0, tax: sale.tax, total: sale.total, costTotal: sale.costTotal || 0,
+      refunded: refund, staffName: actor.staffName,
+      ...(zatcaOn ? {
+        invoiceNo: await nextInvoiceNo(ctx.userId), invoiceUuid: newInvoiceUuid(),
+        zatca: { issuedAt, qr: zatcaQr({ sellerName: profile.zatca.sellerNameAr || profile.headerName, vatNumber: profile.tax?.number, timestamp: issuedAt, total: sale.total, vatAmount: sale.tax?.amount || 0 }) },
+      } : {}),
+    });
+    sale.creditNote = cn._id;
+    await sale.save();
+    logActivity(ctx.userId, ctx.user.role, 'business.credit_note', { sale: String(sale._id), total: sale.total });
+    res.status(201).json({ success: true, data: cn });
+  } catch (error) {
+    if (error?.code === 11000) return res.status(409).json({ success: false, message: 'This invoice already has a credit note.' });
+    logger.error('Credit note error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to create the credit note.' });
+  }
+};
+
+export const getCreditNote = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  try {
+    const cn = await CreditNote.findOne({ _id: req.params.id, owner: ctx.userId }).lean();
+    if (!cn) return res.status(404).json({ success: false, message: 'Credit note not found.' });
+    res.json({ success: true, data: cn });
+  } catch (error) {
+    logger.error('Get credit note error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to load the credit note.' });
   }
 };
 
@@ -890,7 +964,13 @@ export const getSalesSummary = async (req, res) => {
         { $group: { _id: null, count: { $sum: 1 }, revenue: { $sum: '$total' }, cost: { $sum: '$costTotal' } } },
       ]);
       const row = r[0] || { count: 0, revenue: 0, cost: 0 };
-      return { count: row.count, revenue: row.revenue, profit: row.revenue - row.cost };
+      // Credit notes reverse invoices — take them off revenue and profit.
+      const c = (await CreditNote.aggregate([
+        { $match: { owner, createdAt: { $gte: since } } },
+        { $group: { _id: null, total: { $sum: '$total' }, cost: { $sum: '$costTotal' } } },
+      ]))[0] || { total: 0, cost: 0 };
+      const revenue = row.revenue - c.total;
+      return { count: row.count, revenue, profit: revenue - (row.cost - c.cost) };
     };
 
     const [today, week, month, byStaff, topProducts] = await Promise.all([
@@ -1079,6 +1159,31 @@ export const staffLogin = async (req, res) => {
   } catch (error) {
     logger.error('Staff login error', { error: error.message });
     res.status(500).json({ success: false, message: 'Could not sign you in. Please try again.' });
+  }
+};
+
+// POST /business/trial/start { code } — public. Opens a no-password trial
+// (created by scripts/create-trial.mjs). Returns a token like staff login.
+export const startTrial = async (req, res) => {
+  const code = String(req.body?.code || '').trim();
+  if (!/^[A-Za-z0-9]{8,40}$/.test(code)) return res.status(400).json({ success: false, message: 'This trial link is not valid.' });
+  try {
+    const staff = await StaffMember.findOne({ trialCode: code, isActive: true, trialAsOwner: true }).select('name role permissions owner trialExpiresAt');
+    if (!staff) return res.status(404).json({ success: false, message: 'This trial link is not valid.' });
+    if (!staff.trialExpiresAt || staff.trialExpiresAt < new Date()) {
+      return res.status(410).json({ success: false, code: 'TRIAL_ENDED', message: 'This free trial has ended. Please contact Xpress Vet to continue.' });
+    }
+    const profile = await BusinessProfile.findOne({ owner: staff.owner }).select('headerName');
+    const token = signStaffToken({ staffId: staff._id, ownerId: staff.owner });
+    staff.lastActiveAt = new Date();
+    await staff.save();
+    res.json({ success: true, data: { token, staff: {
+      id: String(staff._id), name: staff.name, role: 'owner', permissions: { sell: true, viewReports: true, manageInventory: true, adjustStock: true, manageStaff: true, dispense: true },
+      ownerId: String(staff.owner), businessName: profile?.headerName || 'Trial', trial: true, trialExpiresAt: staff.trialExpiresAt,
+    } } });
+  } catch (error) {
+    logger.error('Start trial error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not open the trial. Please try again.' });
   }
 };
 

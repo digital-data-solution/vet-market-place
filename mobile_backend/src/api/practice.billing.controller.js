@@ -8,6 +8,7 @@ import FeeItem from '../models/FeeItem.js';
 import Sale from '../models/Sale.js';
 import Patient from '../models/Patient.js';
 import Client from '../models/Client.js';
+import CreditNote from '../models/CreditNote.js';
 import BusinessProfile from '../models/BusinessProfile.js';
 import logger from '../lib/logger.js';
 import { requireVet } from './practice.controller.js';
@@ -111,7 +112,7 @@ export const listOutstanding = async (req, res) => {
   const ctx = await requireVet(req, res);
   if (!ctx) return;
   try {
-    const sales = await Sale.find({ owner: ctx.userId, $expr: { $gt: ['$total', '$amountPaid'] } })
+    const sales = await Sale.find({ owner: ctx.userId, creditNote: null, $expr: { $gt: ['$total', '$amountPaid'] } })
       .populate('patient', 'name species').sort({ createdAt: -1 }).limit(300).lean();
     const rows = sales.map(withBalance).sort((a, b) => b.balance - a.balance);
     res.json({ success: true, data: rows, totalOwed: Math.round(rows.reduce((s, r) => s + r.balance, 0) * 100) / 100 });
@@ -152,6 +153,15 @@ export function buildStatement(sales, start, end) {
       lines.push({ date: s.createdAt, type: 'bill', ref, saleId: String(s._id), patient: s.patient?.name || null,
         description: what.join(', ').slice(0, 160) || 'Bill', charge: r2(s.total || 0), discount: s.discount || 0 });
     }
+    // A credit note cancels the bill; any money handed back re-adds to what's owed.
+    if (s.credit) {
+      const at = Math.max(t(s.credit.createdAt), created);
+      if (at < e0) {
+        const amt = (s.credit.total || 0) - (s.credit.refunded || 0);
+        if (at < s0) opening -= amt;
+        else lines.push({ date: new Date(at), type: 'credit', ref, saleId: String(s._id), description: `Credit note — ${s.credit.reason || 'bill cancelled'}${s.credit.refunded ? ` (refunded ${s.credit.refunded})` : ''}`, paid: r2(amt) });
+      }
+    }
     for (const p of pays) {
       // A payment taken with the bill can be stamped a few ms before the bill
       // itself is saved — never list a payment ahead of its own bill.
@@ -167,7 +177,9 @@ export function buildStatement(sales, start, end) {
   let bal = r2(opening);
   let charges = 0; let paid = 0;
   for (const l of lines) {
-    if (l.type === 'bill') { bal = r2(bal + l.charge); charges += l.charge; } else { bal = r2(bal - l.paid); paid += l.paid; }
+    if (l.type === 'bill') { bal = r2(bal + l.charge); charges += l.charge; }
+    else if (l.type === 'credit') { bal = r2(bal - l.paid); charges -= l.paid; }
+    else { bal = r2(bal - l.paid); paid += l.paid; }
     l.balance = bal;
   }
   return { openingBalance: r2(opening), charges: r2(charges), paid: r2(paid), closingBalance: bal, lines };
@@ -192,6 +204,12 @@ export const getClientStatement = async (req, res) => {
     const patientIds = (await Patient.find({ vet: ctx.userId, client: client._id }).select('_id').lean()).map((p) => p._id);
     const sales = await Sale.find({ owner: ctx.userId, createdAt: { $lt: end }, $or: [{ client: client._id }, { patient: { $in: patientIds } }] })
       .populate('patient', 'name').sort({ createdAt: 1 }).lean();
+    const cnIds = sales.map((x) => x.creditNote).filter(Boolean);
+    if (cnIds.length) {
+      const cns = await CreditNote.find({ _id: { $in: cnIds }, owner: ctx.userId }).select('total refunded reason createdAt').lean();
+      const byId = new Map(cns.map((c) => [String(c._id), c]));
+      for (const x of sales) if (x.creditNote) x.credit = byId.get(String(x.creditNote)) || null;
+    }
     const { business } = await businessIdentity(ctx.userId);
     res.json({ success: true, data: { month: ym, client, business, ...buildStatement(sales, start, end) } });
   } catch (error) {

@@ -25,8 +25,18 @@ export default async function businessAuth(req, res, next) {
     const staffClaim = verifyStaffToken(token);
     if (staffClaim) {
       const staff = await StaffMember.findOne({ _id: staffClaim.staffId, owner: staffClaim.ownerId, isActive: true })
-        .select('name role permissions owner');
+        .select('name role permissions owner trialAsOwner trialExpiresAt');
       if (!staff) return res.status(401).json({ success: false, message: 'Your access has been revoked. Please contact the owner.' });
+      if (staff.trialAsOwner) {
+        // Trial link: full owner powers on its own demo business, until expiry.
+        if (!staff.trialExpiresAt || staff.trialExpiresAt < new Date()) {
+          return res.status(401).json({ success: false, code: 'TRIAL_ENDED', message: 'This free trial has ended. Please contact Xpress Vet to continue.' });
+        }
+        const owner = await User.findById(staff.owner);
+        if (!owner) return res.status(401).json({ success: false, message: 'Trial not found.' });
+        req.user = owner; req.businessOwnerId = String(owner._id); req.staffActor = null; req.isTrial = true;
+        return next();
+      }
       req.businessOwnerId = String(staff.owner);
       req.staffActor = { id: String(staff._id), name: staff.name, role: staff.role, permissions: staff.permissions?.toObject?.() || staff.permissions || {} };
       // Touch last-active without blocking the request.

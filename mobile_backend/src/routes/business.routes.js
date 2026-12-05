@@ -18,7 +18,7 @@ import {
   createSale,
   listSales,
   getSale,
-  addSalePayment,
+  addSalePayment, createCreditNote, getCreditNote, startTrial,
   getControlledRegister,
   getSalesSummary,
   listCustomers,
@@ -36,7 +36,8 @@ const router = express.Router();
 
 // Public — safe unauthenticated
 router.get('/pricing', getBusinessPricing);
-router.post('/staff/login', staffLogin); // individual staff sign-in → scoped token
+router.post('/staff/login', staffLogin);
+router.post('/trial/start', startTrial); // public no-password trial link
 
 // Everything below requires owner (Supabase) OR staff (scoped) auth
 router.use(businessAuth);
@@ -69,6 +70,8 @@ router.get('/sales',         listSales);
 router.get('/sales/summary', getSalesSummary);
 router.get('/sales/:id',     getSale);
 router.post('/sales/:id/payments', addSalePayment);
+router.post('/sales/:id/credit-note', createCreditNote);
+router.get('/credit-notes/:id', getCreditNote);
 
 // Customers
 router.get('/customers', listCustomers);

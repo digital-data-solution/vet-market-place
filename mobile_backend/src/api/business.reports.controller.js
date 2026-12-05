@@ -15,6 +15,9 @@ import BusinessProfile from '../models/BusinessProfile.js';
 import DayClose from '../models/DayClose.js';
 import Professional from '../models/Professional.js';
 import Patient from '../models/Patient.js';
+import CreditNote from '../models/CreditNote.js';
+import QRCode from 'qrcode';
+import { isSaudiVat } from '../lib/zatca.js';
 import logger from '../lib/logger.js';
 import { resolveEntitlements, MODULES } from '../config/entitlements.js';
 
@@ -91,8 +94,15 @@ async function summariseDay(ownerId, start, end) {
     staffMap.set(k, cur);
   }
   // Tax collected belongs to the government, not the business — exclude it from profit.
+  // Credit notes issued this day reverse earlier invoices.
+  const credits = await CreditNote.find({ owner, createdAt: { $gte: start, $lt: end } }).lean();
+  totals.creditNotes = credits.length;
+  totals.creditTotal = credits.reduce((n, c) => n + (c.total || 0), 0);
+  totals.net -= totals.creditTotal;
+  totals.taxTotal -= credits.reduce((n, c) => n + (c.tax?.amount || 0), 0);
+  totals.costTotal -= credits.reduce((n, c) => n + (c.costTotal || 0), 0);
   totals.profit = totals.net - totals.costTotal - totals.taxTotal;
-  return { sales, totals, byMethod, byStaff: [...staffMap.values()].sort((a, b) => b.revenue - a.revenue) };
+  return { sales, credits, totals, byMethod, byStaff: [...staffMap.values()].sort((a, b) => b.revenue - a.revenue) };
 }
 
 // ── BUSINESS PROFILE (receipt identity) ──────────────────────────────────────
@@ -123,6 +133,18 @@ export const updateBusinessProfile = async (req, res) => {
       if (req.body[k] !== undefined) set[k] = req.body[k];
     }
     if (req.body.tzOffsetMinutes !== undefined && !isNaN(Number(req.body.tzOffsetMinutes))) set.tzOffsetMinutes = Number(req.body.tzOffsetMinutes);
+    if (req.body.zatca && typeof req.body.zatca === 'object') {
+      const z = req.body.zatca; const str = (v, n) => (v === undefined || v === null ? null : String(v).trim().slice(0, n) || null);
+      set.zatca = {
+        enabled: !!z.enabled, sellerNameAr: str(z.sellerNameAr, 120), crNumber: str(z.crNumber, 20),
+        buildingNo: str(z.buildingNo, 10), street: str(z.street, 120), district: str(z.district, 120), city: str(z.city, 80), postalCode: str(z.postalCode, 10),
+      };
+      if (set.zatca.enabled) {
+        const t = set.tax || (await BusinessProfile.findOne({ owner: ctx.ownerId }).select('tax').lean())?.tax || {};
+        if (!isSaudiVat(t.number)) return res.status(400).json({ success: false, message: 'To switch on Saudi e-invoicing, enter your 15-digit VAT number (starts and ends with 3).' });
+        if (!t.enabled || Number(t.rate) !== 15) return res.status(400).json({ success: false, message: 'Saudi e-invoicing needs VAT switched on at 15%.' });
+      }
+    }
 
     // Tax is self-service — the business owns it. Normalise + clamp what they send.
     if (req.body.tax && typeof req.body.tax === 'object') {
@@ -185,10 +207,24 @@ export const getReceipt = async (req, res) => {
     ]);
     const prefix = profile?.receiptPrefix ? `${profile.receiptPrefix}-` : '';
     const receiptNo = `${prefix}${String(sale._id).slice(-6).toUpperCase()}`;
+    let zatca = null; let creditNote = null;
+    if (sale.zatca?.qr) {
+      zatca = {
+        qrDataUrl: await QRCode.toDataURL(sale.zatca.qr, { margin: 1, width: 220 }),
+        invoiceNo: sale.invoiceNo, uuid: sale.invoiceUuid, issuedAt: sale.zatca.issuedAt,
+        sellerNameAr: profile?.zatca?.sellerNameAr || null, vatNumber: profile?.tax?.number || null, crNumber: profile?.zatca?.crNumber || null,
+        address: [profile?.zatca?.buildingNo, profile?.zatca?.street, profile?.zatca?.district, profile?.zatca?.city, profile?.zatca?.postalCode].filter(Boolean).join(', ') || null,
+      };
+    }
+    if (sale.creditNote) {
+      const cn = await CreditNote.findOne({ _id: sale.creditNote, owner: ctx.ownerId }).lean();
+      if (cn) creditNote = { _id: cn._id, invoiceNo: cn.invoiceNo, reason: cn.reason, total: cn.total, refunded: cn.refunded, createdAt: cn.createdAt,
+        qrDataUrl: cn.zatca?.qr ? await QRCode.toDataURL(cn.zatca.qr, { margin: 1, width: 220 }) : null };
+    }
     res.json({ success: true, data: {
       patient: patient ? { name: patient.name, species: patient.species || null, breed: patient.breed || null } : null,
-      business,
-      receiptNo, sale,
+      business, zatca, creditNote,
+      receiptNo: sale.invoiceNo ? `${prefix}${String(sale.invoiceNo).padStart(6, '0')}` : receiptNo, sale,
     } });
   } catch (error) {
     logger.error('Get receipt error', { error: error.message });
@@ -298,7 +334,19 @@ async function monthRollup(ownerId, ym, offset) {
     } },
     { $sort: { _id: 1 } },
   ]);
-  const days = perDay.map((d) => ({ dateStr: d._id, salesCount: d.salesCount, net: d.net, discount: d.discount, tax: d.tax || 0, profit: d.net - d.cost - (d.tax || 0) }));
+  // Credit notes (cancelled invoices) come off the day they were issued.
+  const cnPerDay = await CreditNote.aggregate([
+    { $match: { owner, createdAt: { $gte: start, $lt: end } } },
+    { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: tz } }, total: { $sum: '$total' }, cost: { $sum: '$costTotal' }, tax: { $sum: '$tax.amount' } } },
+  ]);
+  const cnMap = Object.fromEntries(cnPerDay.map((c) => [c._id, c]));
+  for (const c of cnPerDay) if (!perDay.some((d) => d._id === c._id)) perDay.push({ _id: c._id, salesCount: 0, net: 0, cost: 0, discount: 0, tax: 0 });
+  perDay.sort((a, b) => (a._id < b._id ? -1 : 1));
+  const days = perDay.map((d) => {
+    const c = cnMap[d._id] || { total: 0, cost: 0, tax: 0 };
+    const net = d.net - c.total; const tax = (d.tax || 0) - (c.tax || 0); const cost = d.cost - c.cost;
+    return { dateStr: d._id, salesCount: d.salesCount, net, discount: d.discount, tax, credits: c.total, profit: net - cost - tax };
+  });
   const totals = days.reduce((t, d) => ({ salesCount: t.salesCount + d.salesCount, net: t.net + d.net, profit: t.profit + d.profit, discount: t.discount + d.discount, tax: t.tax + d.tax }),
     { salesCount: 0, net: 0, profit: 0, discount: 0, tax: 0 });
   return { days, totals };

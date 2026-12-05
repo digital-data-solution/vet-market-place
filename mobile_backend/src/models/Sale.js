@@ -82,6 +82,15 @@ const saleSchema = new mongoose.Schema(
     staffName: { type: String, default: 'Owner' },
 
     note: { type: String, trim: true, default: null },
+
+    // Saudi ZATCA e-invoicing (only when the business switched it on).
+    invoiceNo:   { type: Number, default: null },   // sequential per business
+    invoiceUuid: { type: String, default: null },
+    zatca: {
+      qr:       { type: String, default: null },    // base64 TLV (phase 1)
+      issuedAt: { type: Date, default: null },
+    },
+    creditNote: { type: mongoose.Schema.Types.ObjectId, ref: 'CreditNote', default: null }, // set when reversed
   },
   { timestamps: true },
 );

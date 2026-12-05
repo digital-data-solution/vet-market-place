@@ -52,6 +52,12 @@ const staffSchema = new mongoose.Schema(
 
     permissions: { type: permissionsSchema, default: () => ({}) },
 
+    // No-password trial link (xpressvetmarketplace.com/trial/<code>). A trial
+    // "staff" acts as the OWNER of a throwaway demo business until it expires.
+    trialCode:      { type: String, unique: true, sparse: true, select: false },
+    trialExpiresAt: { type: Date, default: null },
+    trialAsOwner:   { type: Boolean, default: false },
+
     isActive:     { type: Boolean, default: true },
     lastActiveAt: { type: Date, default: null },
   },

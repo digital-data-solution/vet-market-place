@@ -39,6 +39,20 @@ const businessProfileSchema = new mongoose.Schema(
     // Printed on invoices that still have a balance due.
     paymentDetails: { type: String, trim: true, maxlength: 300, default: null },
 
+    // Saudi ZATCA e-invoicing. When enabled, every sale gets a sequential
+    // invoice number, a UUID and the ZATCA QR code; receipts print as a
+    // bilingual "Simplified Tax Invoice". VAT number lives in tax.number.
+    zatca: {
+      enabled:      { type: Boolean, default: false },
+      sellerNameAr: { type: String, trim: true, maxlength: 120, default: null }, // legal name in Arabic
+      crNumber:     { type: String, trim: true, maxlength: 20, default: null },  // Commercial Registration
+      buildingNo:   { type: String, trim: true, maxlength: 10, default: null },
+      street:       { type: String, trim: true, maxlength: 120, default: null },
+      district:     { type: String, trim: true, maxlength: 120, default: null },
+      city:         { type: String, trim: true, maxlength: 80, default: null },
+      postalCode:   { type: String, trim: true, maxlength: 10, default: null },
+    },
+
     // ── TAX (self-service — the business owns this) ──────────────────────────
     // The clinic sets its own tax because it knows its country's law better than
     // we do. We only carry the numbers and print them on the receipt. Xpress Vet
