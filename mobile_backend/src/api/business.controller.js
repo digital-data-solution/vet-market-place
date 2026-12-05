@@ -981,12 +981,12 @@ export const getSalesSummary = async (req, res) => {
     const [today, week, month, byStaff, topProducts] = await Promise.all([
       periodTotals(startOfDay), periodTotals(startOfWeek), periodTotals(startOfMonth),
       Sale.aggregate([
-        { $match: { owner, createdAt: { $gte: startOfMonth } } },
+        { $match: { owner, createdAt: { $gte: startOfMonth }, creditNote: null } },
         { $group: { _id: '$staffName', count: { $sum: 1 }, revenue: { $sum: '$total' } } },
         { $sort: { revenue: -1 } },
       ]),
       Sale.aggregate([
-        { $match: { owner, createdAt: { $gte: startOfMonth } } },
+        { $match: { owner, createdAt: { $gte: startOfMonth }, creditNote: null } },
         { $unwind: '$items' },
         { $group: { _id: '$items.productName', qty: { $sum: '$items.quantity' }, revenue: { $sum: '$items.lineTotal' } } },
         { $sort: { qty: -1 } }, { $limit: 10 },
