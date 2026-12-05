@@ -28,3 +28,9 @@ test('legacy bill without payments list counts amountPaid on the bill date', () 
   expect(s.closingBalance).toBe(0);
   expect(s.lines).toHaveLength(2);
 });
+
+test('payment stamped a moment before its own bill still lists after it', () => {
+  const s = buildStatement([{ _id: 'eeeeee000001', createdAt: '2026-12-05T09:53:38.500Z', total: 20000,
+    payments: [{ at: '2026-12-05T09:53:38.100Z', amount: 15000, method: 'transfer' }] }], START, END);
+  expect(s.lines.map((l) => [l.type, l.balance])).toEqual([['bill', 20000], ['payment', 5000]]);
+});

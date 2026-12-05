@@ -153,7 +153,10 @@ export function buildStatement(sales, start, end) {
         description: what.join(', ').slice(0, 160) || 'Bill', charge: r2(s.total || 0), discount: s.discount || 0 });
     }
     for (const p of pays) {
-      const at = t(p.at);
+      // A payment taken with the bill can be stamped a few ms before the bill
+      // itself is saved — never list a payment ahead of its own bill.
+      const at = Math.max(t(p.at), created);
+      p.at = new Date(at);
       if (at >= e0) continue;
       if (at < s0) opening -= p.amount;
       else lines.push({ date: p.at, type: 'payment', ref, saleId: String(s._id), description: `Payment${p.method ? ` (${p.method})` : ''}`, paid: r2(p.amount) });
