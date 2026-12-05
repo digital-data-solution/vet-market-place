@@ -430,7 +430,15 @@ export const createTreatment = async (req, res) => {
     const patient = await Patient.findOne({ _id: req.params.patientId, vet: ctx.userId });
     if (!patient) return res.status(404).json({ success: false, message: 'Patient not found.' });
 
+    // Offline sync retry: same clientRef → return the record already saved.
+    const clientRef = typeof req.body.clientRef === 'string' ? req.body.clientRef.trim().slice(0, 64) : null;
+    if (clientRef) {
+      const existing = await TreatmentRecord.findOne({ vet: ctx.userId, clientRef });
+      if (existing) return res.status(200).json({ success: true, data: existing, duplicate: true });
+    }
+
     const record = await TreatmentRecord.create({
+      ...(clientRef ? { clientRef } : {}),
       vet: ctx.userId, patient: patient._id, client: patient.client,
       ...buildTreatmentFields(req.body, patient.weightKg),
       createdByName: ctx.actorName,
@@ -442,6 +450,11 @@ export const createTreatment = async (req, res) => {
     }
     res.status(201).json({ success: true, data: record });
   } catch (error) {
+    // Two sync attempts raced with the same clientRef — return the winner.
+    if (error?.code === 11000 && req.body?.clientRef) {
+      const existing = await TreatmentRecord.findOne({ vet: ctx.userId, clientRef: String(req.body.clientRef).trim().slice(0, 64) }).catch(() => null);
+      if (existing) return res.status(200).json({ success: true, data: existing, duplicate: true });
+    }
     logger.error('Create treatment error', { error: error.message });
     res.status(500).json({ success: false, message: 'Failed to create treatment record.' });
   }

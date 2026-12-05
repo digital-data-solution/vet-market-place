@@ -18,6 +18,8 @@ import {
   createSale,
   listSales,
   getSale,
+  addSalePayment,
+  getControlledRegister,
   getSalesSummary,
   listCustomers,
   listStaff,
@@ -59,12 +61,14 @@ router.post('/batches/:batchId/write-off', writeOffBatch);
 
 // Audit log
 router.get('/movements', listMovements);
+router.get('/controlled-register', getControlledRegister);
 
 // Point of sale
 router.post('/sales',        createSale);
 router.get('/sales',         listSales);
 router.get('/sales/summary', getSalesSummary);
 router.get('/sales/:id',     getSale);
+router.post('/sales/:id/payments', addSalePayment);
 
 // Customers
 router.get('/customers', listCustomers);

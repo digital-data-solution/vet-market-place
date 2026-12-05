@@ -18,6 +18,7 @@ const vaccinationRecordSchema = new mongoose.Schema({
   nextDueDate: { type: Date, index: true },
 
   reminderSentAt: { type: Date },
+  whatsappRemindedAt: { type: Date }, // vet sent a WhatsApp reminder by hand
   notes:          { type: String, trim: true, maxlength: 500 },
 
   createdByName: { type: String, trim: true, maxlength: 120, default: null }, // hospital-flow attribution

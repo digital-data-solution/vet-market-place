@@ -85,9 +85,14 @@ const treatmentRecordSchema = new mongoose.Schema({
 
   followUpDate:           { type: Date, index: true },
   followUpReminderSentAt: { type: Date },
+  whatsappRemindedAt:     { type: Date }, // vet sent a WhatsApp follow-up reminder by hand
+  // Set by the app when a visit is recorded offline; makes the later sync
+  // idempotent (a retried upload returns the same record, never a duplicate).
+  clientRef: { type: String, trim: true, maxlength: 64 },
   createdByName: { type: String, trim: true, maxlength: 120, default: null }, // hospital-flow attribution
 }, { timestamps: true });
 
 treatmentRecordSchema.index({ vet: 1, patient: 1, date: -1 });
+treatmentRecordSchema.index({ vet: 1, clientRef: 1 }, { unique: true, partialFilterExpression: { clientRef: { $type: 'string' } } });
 
 export default mongoose.model('TreatmentRecord', treatmentRecordSchema);

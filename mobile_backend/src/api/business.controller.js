@@ -22,6 +22,9 @@ import Sale from '../models/Sale.js';
 import StaffMember from '../models/StaffMember.js';
 import User from '../models/User.js';
 import BusinessProfile from '../models/BusinessProfile.js';
+import TreatmentRecord from '../models/TreatmentRecord.js';
+import Patient from '../models/Patient.js';
+import Client from '../models/Client.js';
 import logger from '../lib/logger.js';
 import { logActivity } from '../lib/activityLogger.js';
 import { signStaffToken } from '../lib/staffToken.js';
@@ -378,7 +381,7 @@ export const createProduct = async (req, res) => {
     const startQty = Math.max(0, parseInt(req.body.quantity, 10) || 0);
     const product = await Product.create({
       owner: ctx.userId, quantity: startQty,
-      ...pick(req.body, ['name', 'sku', 'barcode', 'category', 'unit', 'photo', 'costPrice', 'sellPrice', 'lowStockThreshold', 'trackBatches', 'stockPolicy']),
+      ...pick(req.body, ['name', 'sku', 'barcode', 'category', 'unit', 'photo', 'costPrice', 'sellPrice', 'lowStockThreshold', 'trackBatches', 'stockPolicy', 'nafdacNo', 'supplier', 'isControlled']),
     });
     if (startQty > 0) {
       const actor = await actorFor(ctx, req);
@@ -435,7 +438,7 @@ export const updateProduct = async (req, res) => {
   try {
     const product = await Product.findOneAndUpdate(
       { _id: req.params.id, owner: ctx.userId },
-      { $set: pick(req.body, ['name', 'sku', 'barcode', 'category', 'unit', 'photo', 'costPrice', 'sellPrice', 'lowStockThreshold', 'trackBatches', 'stockPolicy', 'isActive']) },
+      { $set: pick(req.body, ['name', 'sku', 'barcode', 'category', 'unit', 'photo', 'costPrice', 'sellPrice', 'lowStockThreshold', 'trackBatches', 'stockPolicy', 'nafdacNo', 'supplier', 'isControlled', 'isActive']) },
       { new: true },
     );
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
@@ -616,16 +619,129 @@ export const listMovements = async (req, res) => {
   }
 };
 
+// GET /controlled-register?productId=&from=&to= — controlled-drug register:
+// every movement of controlled products, oldest first, with a running balance,
+// who did it and (for sales) which patient it was dispensed to.
+export const getControlledRegister = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  if (blocked(ctx, res, 'viewReports')) return;
+  try {
+    const pf = { owner: ctx.userId, isControlled: true };
+    if (req.query.productId && mongoose.isValidObjectId(req.query.productId)) pf._id = req.query.productId;
+    const products = await Product.find(pf).select('name unit quantity nafdacNo').lean();
+    if (!products.length) return res.json({ success: true, data: [] });
+    const mf = { owner: ctx.userId, product: { $in: products.map((p) => p._id) } };
+    if (req.query.from || req.query.to) {
+      mf.createdAt = {};
+      if (req.query.from) mf.createdAt.$gte = new Date(req.query.from);
+      if (req.query.to)   mf.createdAt.$lte = new Date(req.query.to);
+    }
+    const moves = await StockMovement.find(mf).sort({ createdAt: 1 }).limit(5000).lean();
+    const saleIds = moves.filter((m) => m.sale).map((m) => m.sale);
+    const sales = saleIds.length ? await Sale.find({ _id: { $in: saleIds } }).select('patient customerName').populate('patient', 'name species').lean() : [];
+    const saleById = new Map(sales.map((s) => [String(s._id), s]));
+    const data = products.map((p) => ({
+      product: p,
+      entries: moves.filter((m) => String(m.product) === String(p._id)).map((m) => {
+        const s = m.sale ? saleById.get(String(m.sale)) : null;
+        return {
+          at: m.createdAt, type: m.type, change: m.quantityChange, balance: m.quantityAfter, by: m.staffName,
+          reason: m.reason || null,
+          patient: s?.patient ? `${s.patient.name}${s.patient.species ? ` (${s.patient.species})` : ''}` : null,
+          client: s?.customerName || null,
+        };
+      }),
+    }));
+    res.json({ success: true, data });
+  } catch (error) {
+    logger.error('Controlled register error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to load the controlled-drug register.' });
+  }
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SALES / POINT OF SALE
 // ─────────────────────────────────────────────────────────────────────────────
+// Services (consultation, procedures…) have no stock. Returns { lines, total } or { error }.
+export function cleanServiceLines(raw) {
+  if (!Array.isArray(raw)) return { lines: [], total: 0 };
+  const lines = []; let total = 0;
+  for (const r of raw.slice(0, 50)) {
+    const name = String(r?.name || '').trim().slice(0, 140);
+    if (!name) continue;
+    const quantity = parseInt(r.quantity ?? 1, 10);
+    const unitPrice = Number(r.unitPrice);
+    if (!quantity || quantity < 1) return { error: `Enter a valid quantity for ${name}.` };
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) return { error: `Enter a valid price for ${name}.` };
+    const lineTotal = Math.round(unitPrice * quantity * 100) / 100;
+    total += lineTotal;
+    lines.push({ name, quantity, unitPrice, lineTotal });
+  }
+  return { lines, total: Math.round(total * 100) / 100 };
+}
+
+// Optional links to the clinical record; each must belong to this owner.
+async function resolveClinicalLinks(ownerId, body) {
+  const out = { patient: null, client: null, treatment: null };
+  if (body.treatmentId) {
+    if (!mongoose.isValidObjectId(body.treatmentId)) return { error: 'Visit not found.' };
+    const t = await TreatmentRecord.findOne({ _id: body.treatmentId, vet: ownerId }).select('patient client').lean();
+    if (!t) return { error: 'Visit not found.' };
+    out.treatment = t._id; out.patient = t.patient; out.client = t.client || null;
+  }
+  if (body.patientId && !out.patient) {
+    if (!mongoose.isValidObjectId(body.patientId)) return { error: 'Patient not found.' };
+    const p = await Patient.findOne({ _id: body.patientId, vet: ownerId }).select('client').lean();
+    if (!p) return { error: 'Patient not found.' };
+    out.patient = p._id; out.client = p.client;
+  }
+  if (out.client) {
+    const c = await Client.findOne({ _id: out.client, vet: ownerId }).select('name phone').lean();
+    if (c) { out.clientName = c.name; out.clientPhone = c.phone; }
+  }
+  return out;
+}
+
+// POST /sales/:id/payments { amount, method, note } — record a part payment.
+export const addSalePayment = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  if (blocked(ctx, res, 'sell')) return;
+  try {
+    const amount = Math.round((Number(req.body.amount) || 0) * 100) / 100;
+    if (amount <= 0) return res.status(400).json({ success: false, message: 'Enter the amount received.' });
+    const method = ['cash', 'transfer', 'card', 'wallet'].includes(req.body.method) ? req.body.method : 'cash';
+    const sale = await Sale.findOne({ _id: req.params.id, owner: ctx.userId });
+    if (!sale) return res.status(404).json({ success: false, message: 'Sale not found.' });
+    const balance = Math.round((sale.total - (sale.amountPaid || 0)) * 100) / 100;
+    if (balance <= 0) return res.status(400).json({ success: false, message: 'This bill is already fully paid.' });
+    if (amount > balance) return res.status(400).json({ success: false, message: `The balance is only ${balance}.` });
+    const actor = await actorFor(ctx, req);
+    // Bills paid before part-payments existed have no payments list — seed it.
+    if (!sale.payments?.length && sale.amountPaid > 0) {
+      sale.payments = [{ amount: sale.amountPaid, method: sale.paymentMethod, at: sale.createdAt, staffName: sale.staffName }];
+    }
+    sale.payments.push({ amount, method, staffName: actor.staffName, note: req.body.note ? String(req.body.note).slice(0, 200) : null });
+    sale.amountPaid = Math.round((sale.amountPaid + amount) * 100) / 100;
+    await sale.save();
+    logActivity(ctx.userId, ctx.user.role, 'business.payment', { sale: String(sale._id), amount, staff: actor.staffName });
+    res.json({ success: true, data: sale });
+  } catch (error) {
+    logger.error('Add sale payment error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to record payment.' });
+  }
+};
+
 export const createSale = async (req, res) => {
   const ctx = await requireOwner(req, res);
   if (!ctx) return;
   if (blocked(ctx, res, 'sell')) return;
   if (heldForWrite(ctx, res)) return;
   const items = Array.isArray(req.body.items) ? req.body.items : [];
-  if (!items.length) return res.status(400).json({ success: false, message: 'Add at least one item to the sale.' });
+  const services = cleanServiceLines(req.body.services);
+  if (services.error) return res.status(400).json({ success: false, message: services.error });
+  if (!items.length && !services.lines.length) return res.status(400).json({ success: false, message: 'Add at least one item to the sale.' });
 
   const decremented = [];
   try {
@@ -633,8 +749,11 @@ export const createSale = async (req, res) => {
     const products = await Product.find({ _id: { $in: ids }, owner: ctx.userId, isActive: true });
     const byId = new Map(products.map((p) => [p._id.toString(), p]));
 
+    const links = await resolveClinicalLinks(ctx.userId, req.body);
+    if (links.error) return res.status(404).json({ success: false, message: links.error });
+
     const lineItems = [];
-    let subtotal = 0, costTotal = 0;
+    let subtotal = services.total, costTotal = 0;
     for (const raw of items) {
       const p = byId.get(String(raw.productId));
       const qty = parseInt(raw.quantity, 10);
@@ -680,11 +799,19 @@ export const createSale = async (req, res) => {
       decremented.push({ product: li.product, quantity: li.quantity, after: ok.quantity, trackBatches: p.trackBatches, policy: p.stockPolicy });
     }
 
+    const method = req.body.paymentMethod || 'cash';
+    // "Credit / Pay later" with no amount given means nothing was paid yet.
+    const paidNow = req.body.amountPaid !== undefined
+      ? Math.max(0, Math.min(Number(req.body.amountPaid) || 0, total))
+      : (method === 'credit' ? 0 : total);
     const sale = await Sale.create({
       owner: ctx.userId, items: lineItems, subtotal, discount, tax: taxSnapshot, total, costTotal,
-      amountPaid: req.body.amountPaid !== undefined ? Number(req.body.amountPaid) : total,
-      paymentMethod: req.body.paymentMethod || 'cash',
-      customerName: req.body.customerName || null, customerPhone: req.body.customerPhone || null,
+      serviceItems: services.lines.length ? services.lines : undefined,
+      patient: links.patient, client: links.client, treatment: links.treatment,
+      amountPaid: paidNow,
+      payments: paidNow > 0 ? [{ amount: paidNow, method, staffName: actor.staffName }] : undefined,
+      paymentMethod: method,
+      customerName: req.body.customerName || links.clientName || null, customerPhone: req.body.customerPhone || links.clientPhone || null,
       staff: actor.staffId, staffName: actor.staffName, note: req.body.note || null,
     });
 

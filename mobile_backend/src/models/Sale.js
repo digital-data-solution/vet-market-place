@@ -17,11 +17,40 @@ const saleItemSchema = new mongoose.Schema(
   { _id: false },
 );
 
+// Non-stock lines (consultation, procedures, call-out fee) — vet invoices.
+const serviceItemSchema = new mongoose.Schema(
+  {
+    name:      { type: String, required: true, trim: true, maxlength: 140 },
+    quantity:  { type: Number, required: true, min: 1 },
+    unitPrice: { type: Number, required: true, min: 0 },
+    lineTotal: { type: Number, required: true, min: 0 },
+  },
+  { _id: false },
+);
+
+// Each money-in event, so a bill can be paid in parts (deposit, balance).
+const paymentSchema = new mongoose.Schema(
+  {
+    amount: { type: Number, required: true, min: 0 },
+    method: { type: String, enum: ['cash', 'transfer', 'card', 'wallet', 'credit'], default: 'cash' },
+    at:     { type: Date, default: Date.now },
+    staffName: { type: String, default: 'Owner' },
+    note:   { type: String, trim: true, maxlength: 200, default: null },
+  },
+  { _id: false },
+);
+
 const saleSchema = new mongoose.Schema(
   {
     owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
 
-    items:    { type: [saleItemSchema], required: true },
+    items:    { type: [saleItemSchema], default: [] }, // stock items (may be empty on a services-only invoice)
+    serviceItems: { type: [serviceItemSchema], default: undefined },
+    // Vet invoices link back to the clinical record.
+    patient:   { type: mongoose.Schema.Types.ObjectId, ref: 'Patient', default: null, index: true },
+    client:    { type: mongoose.Schema.Types.ObjectId, ref: 'Client', default: null },
+    treatment: { type: mongoose.Schema.Types.ObjectId, ref: 'TreatmentRecord', default: null },
+    payments:  { type: [paymentSchema], default: undefined },
     subtotal: { type: Number, required: true, min: 0 }, // sum of line totals, before discount
     discount: { type: Number, default: 0, min: 0 },
     // Tax snapshot at sale time (from the business's own tax settings). `amount`

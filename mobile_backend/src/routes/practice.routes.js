@@ -41,6 +41,12 @@ import {
   deleteProcedure,
   getPatientClinical,
 } from '../api/practice.clinical.controller.js';
+import {
+  listFees, createFee, updateFee, deleteFee, listPatientInvoices, listOutstanding,
+} from '../api/practice.billing.controller.js';
+import {
+  listAppointments, createAppointment, updateAppointment, deleteAppointment, listReminders, markReminder,
+} from '../api/practice.schedule.controller.js';
 import businessAuth from '../middlewares/businessAuth.js';
 
 const router = express.Router();
@@ -80,6 +86,22 @@ router.delete('/lab/:id', deleteLabResult);
 
 // ── Clinical extensions: hospitalization (wards), surgery, grooming ──────────
 router.get('/patients/:patientId/clinical', getPatientClinical);
+
+// Billing — fee list, invoices per patient, unpaid bills
+router.get('/fees',        listFees);
+router.post('/fees',       createFee);
+router.put('/fees/:id',    updateFee);
+router.delete('/fees/:id', deleteFee);
+router.get('/patients/:patientId/invoices', listPatientInvoices);
+router.get('/outstanding', listOutstanding);
+
+// Diary + reminders
+router.get('/appointments',        listAppointments);
+router.post('/appointments',       createAppointment);
+router.put('/appointments/:id',    updateAppointment);
+router.delete('/appointments/:id', deleteAppointment);
+router.get('/reminders',       listReminders);
+router.post('/reminders/mark', markReminder);
 
 router.get('/hospitalizations', listHospitalizations); // ward board (?status=&patientId=)
 router.post('/patients/:patientId/hospitalizations', admitPatient);

@@ -29,6 +29,10 @@ const productSchema = new mongoose.Schema(
     // batches in `stockPolicy` order. `quantity` above stays the roll-up total,
     // so all existing low-stock / reporting logic keeps working unchanged.
     trackBatches: { type: Boolean, default: false },
+    // Pharmacy / vet drug details
+    nafdacNo:     { type: String, trim: true, maxlength: 40, default: null },  // NAFDAC registration number
+    supplier:     { type: String, trim: true, maxlength: 120, default: null },
+    isControlled: { type: Boolean, default: false }, // ketamine, diazepam, tramadol, pentobarbital… → controlled-drug register
     stockPolicy:  { type: String, enum: ['FEFO', 'FIFO'], default: 'FEFO' }, // FEFO = earliest-expiry-first (vet/pharmacy default)
 
     isActive: { type: Boolean, default: true }, // soft delete — keeps sales history intact
