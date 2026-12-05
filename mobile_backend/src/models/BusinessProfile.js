@@ -35,6 +35,9 @@ const businessProfileSchema = new mongoose.Schema(
     city:    { type: String, trim: true, maxlength: 80,  default: null },
     country: { type: String, trim: true, maxlength: 60,  default: null }, // e.g. "Saudi Arabia"
     website: { type: String, trim: true, maxlength: 200, default: null },
+    // How clients can pay a balance — typed by the owner (e.g. "OPay · 0902… · Name").
+    // Printed on invoices that still have a balance due.
+    paymentDetails: { type: String, trim: true, maxlength: 300, default: null },
 
     // ── TAX (self-service — the business owns this) ──────────────────────────
     // The clinic sets its own tax because it knows its country's law better than
