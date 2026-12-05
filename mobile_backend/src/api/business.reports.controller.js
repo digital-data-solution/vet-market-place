@@ -154,8 +154,8 @@ export const updateBusinessProfile = async (req, res) => {
 export async function businessIdentity(ownerId) {
   const [profile, pro, user] = await Promise.all([
     BusinessProfile.findOne({ owner: ownerId }).lean(),
-    User.findById(ownerId).select('profileImage').lean().catch(() => null),
     Professional.findOne({ userId: ownerId }).select('name businessName address phone email vcnNumber role').lean().catch(() => null),
+    User.findById(ownerId).select('profileImage').lean().catch(() => null),
   ]);
   const proAddress = typeof pro?.address === 'string' ? pro.address : null;
   return { profile, business: {
