@@ -21,6 +21,7 @@ import logger from '../lib/logger.js';
 import { resolveTier, nextTier } from '../config/plans.js';
 import { logActivity } from '../lib/activityLogger.js';
 import { buildTreatmentFields } from '../lib/clinicalRecord.js';
+import { businessIdentity } from './business.reports.controller.js';
 
 const PAYSTACK_BASE   = process.env.PAYSTACK_BASE       || 'https://api.paystack.co';
 const PAYSTACK_SECRET = process.env.PAYSTACK_SECRET_KEY || '';
@@ -369,9 +370,11 @@ export const getPatient = async (req, res) => {
 
     // Clinic letterhead for printed case summaries / prescriptions.
     const p = ctx.professional;
+    const { business } = await businessIdentity(ctx.userId).catch(() => ({ business: {} }));
     const clinic = p ? {
-      name: p.businessName || p.name, vetName: p.name,
-      address: p.address, phone: p.phone, email: p.email, vcnNumber: p.vcnNumber,
+      name: business.headerName || p.businessName || p.name, vetName: p.name,
+      address: business.addressLine || p.address, phone: business.phone || p.phone, email: business.email || p.email,
+      vcnNumber: p.vcnNumber, logoUrl: business.logoUrl || null,
     } : null;
 
     res.json({ success: true, data: { ...patient, treatments, vaccinations, labResults, clinic } });

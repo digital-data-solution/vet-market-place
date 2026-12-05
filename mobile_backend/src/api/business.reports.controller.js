@@ -100,8 +100,13 @@ export const getBusinessProfile = async (req, res) => {
   const ctx = await ctxFor(req, res);
   if (!ctx) return;
   try {
-    const profile = await BusinessProfile.findOne({ owner: ctx.ownerId }).lean();
-    res.json({ success: true, data: profile || { owner: ctx.ownerId, tzOffsetMinutes: 60, footerNote: 'Thank you for your patronage!' } });
+    const [profile, user] = await Promise.all([
+      BusinessProfile.findOne({ owner: ctx.ownerId }).lean(),
+      User.findById(ctx.ownerId).select('profileImage').lean().catch(() => null),
+    ]);
+    const base = profile || { owner: ctx.ownerId, tzOffsetMinutes: 60, footerNote: 'Thank you for your patronage!' };
+    // Shown in Receipt Settings: what prints when no logo is uploaded there.
+    res.json({ success: true, data: { ...base, profilePhotoUrl: user?.profileImage || null } });
   } catch (error) {
     logger.error('Get business profile error', { error: error.message });
     res.status(500).json({ success: false, message: 'Failed to load business profile.' });
@@ -147,13 +152,17 @@ export const updateBusinessProfile = async (req, res) => {
  * listing, so no document ever goes out nameless.
  */
 export async function businessIdentity(ownerId) {
-  const [profile, pro] = await Promise.all([
+  const [profile, pro, user] = await Promise.all([
     BusinessProfile.findOne({ owner: ownerId }).lean(),
+    User.findById(ownerId).select('profileImage').lean().catch(() => null),
     Professional.findOne({ userId: ownerId }).select('name businessName address phone email vcnNumber role').lean().catch(() => null),
   ]);
   const proAddress = typeof pro?.address === 'string' ? pro.address : null;
   return { profile, business: {
-    headerName: profile?.headerName || pro?.businessName || pro?.name || null, logoUrl: profile?.logoUrl || null,
+    // Logo: the one uploaded in Receipt Settings, else the profile picture
+    // (most clinics use their logo as their profile picture).
+    headerName: profile?.headerName || pro?.businessName || pro?.name || null, logoUrl: profile?.logoUrl || user?.profileImage || null,
+    logoSource: profile?.logoUrl ? 'receipt_settings' : user?.profileImage ? 'profile_photo' : null,
     addressLine: profile?.addressLine || proAddress, phone: profile?.phone || pro?.phone || null,
     email: profile?.email || pro?.email || null, footerNote: profile?.footerNote || 'Thank you for your patronage!',
     paymentDetails: profile?.paymentDetails || null,
