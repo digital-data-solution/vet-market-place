@@ -27,7 +27,7 @@ if (extend) {
   const s = await StaffMember.findOne({ trialCode: extend });
   if (!s) { console.log('No trial with that code'); process.exit(1); }
   s.trialExpiresAt = until; await s.save();
-  await User.updateOne({ _id: s.owner }, { $set: { 'businessAddon.activeUntil': until } });
+  await User.updateOne({ _id: s.owner }, { $set: { 'businessAddon.activeUntil': until, 'plan.tier': 'clinic', 'plan.activeUntil': until } });
   console.log(`Extended to ${until.toISOString()}  ${SITE}/trial/${extend}`);
   process.exit(0);
 }
@@ -39,7 +39,7 @@ const code = crypto.randomBytes(9).toString('base64').replace(/[^A-Za-z0-9]/g, '
 
 const owner = await User.create({
   name, email: `trial-${tag}@trial.xpressvet.invalid`, password: crypto.randomBytes(24).toString('hex'),
-  role: 'vet', businessAddon: { activeUntil: until },
+  role: 'vet', businessAddon: { activeUntil: until }, plan: { tier: 'clinic', activeUntil: until },
 });
 await BusinessProfile.create({
   owner: owner._id, headerName: name,

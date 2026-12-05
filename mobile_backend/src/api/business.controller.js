@@ -195,13 +195,17 @@ export const getBusinessStatus = async (req, res) => {
     const tier = resolveTier(ctx.user, active);
 
     const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
-    const [productCount, lowStockCount, staffCount, todaySales] = await Promise.all([
+    const [productCount, lowStockCount, staffCount, todaySales, todayCredits] = await Promise.all([
       Product.countDocuments({ owner: ctx.userId, isActive: true }),
       Product.countDocuments({ owner: ctx.userId, isActive: true, $expr: { $lte: ['$quantity', '$lowStockThreshold'] } }),
       StaffMember.countDocuments({ owner: ctx.userId, isActive: true }),
       Sale.aggregate([
         { $match: { owner: new mongoose.Types.ObjectId(ctx.userId), createdAt: { $gte: startOfDay } } },
         { $group: { _id: null, count: { $sum: 1 }, total: { $sum: '$total' } } },
+      ]),
+      CreditNote.aggregate([
+        { $match: { owner: new mongoose.Types.ObjectId(ctx.userId), createdAt: { $gte: startOfDay } } },
+        { $group: { _id: null, total: { $sum: '$total' } } },
       ]),
     ]);
 
@@ -223,7 +227,7 @@ export const getBusinessStatus = async (req, res) => {
         addonActive: active,
         activeUntil: active ? until : null,
         daysRemaining: active ? Math.ceil((new Date(until) - new Date()) / (1000 * 60 * 60 * 24)) : 0,
-        today: { count: todaySales[0]?.count || 0, total: todaySales[0]?.total || 0 },
+        today: { count: todaySales[0]?.count || 0, total: (todaySales[0]?.total || 0) - (todayCredits[0]?.total || 0) },
         isStaff: !!ctx.staff,
         permissions: ctx.staff?.permissions || null,
       },
