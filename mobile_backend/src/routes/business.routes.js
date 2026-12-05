@@ -1,3 +1,4 @@
+import rateLimit from 'express-rate-limit';
 import express from 'express';
 import {
   getBusinessPricing,
@@ -18,7 +19,7 @@ import {
   createSale,
   listSales,
   getSale,
-  addSalePayment, createCreditNote, getCreditNote, startTrial,
+  addSalePayment, createCreditNote, getCreditNote, startTrial, businessSignup,
   getControlledRegister,
   getSalesSummary,
   listCustomers,
@@ -38,6 +39,7 @@ const router = express.Router();
 router.get('/pricing', getBusinessPricing);
 router.post('/staff/login', staffLogin);
 router.post('/trial/start', startTrial); // public no-password trial link
+router.post('/signup', rateLimit({ windowMs: 60 * 60 * 1000, max: 10, message: { success: false, message: 'Too many sign-ups from here. Please try again later.' } }), businessSignup);
 
 // Everything below requires owner (Supabase) OR staff (scoped) auth
 router.use(businessAuth);

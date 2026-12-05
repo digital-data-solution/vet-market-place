@@ -144,6 +144,10 @@ const userSchema = new mongoose.Schema({
   // pattern as Professional.practiceAddon / featuredUntil — paid time stacks
   // from the later of (now, existing activeUntil). Free tier still works up to
   // BUSINESS_FREE_PRODUCT_LIMIT products with no reps — see business.controller.js.
+  // Signed up through the Business Suite front door (/business-suite): sees only
+  // the Business Suite — no marketplace, no vet registration.
+  businessOnly: { type: Boolean, default: false },
+
   businessAddon: {
     activeUntil:          { type: Date, default: null },
     lastPaymentReference: { type: String, default: null },

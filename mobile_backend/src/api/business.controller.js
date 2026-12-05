@@ -30,6 +30,7 @@ import CreditNote from '../models/CreditNote.js';
 import { zatcaQr, nextInvoiceNo, newInvoiceUuid, zatcaReadiness } from '../lib/zatca.js';
 import { logActivity } from '../lib/activityLogger.js';
 import { signStaffToken } from '../lib/staffToken.js';
+import { supabaseAdmin } from '../lib/supabase.js';
 import { resolveTier, nextTier } from '../config/plans.js';
 
 const PAYSTACK_BASE   = process.env.PAYSTACK_BASE       || 'https://api.paystack.co';
@@ -1163,6 +1164,51 @@ export const staffLogin = async (req, res) => {
   } catch (error) {
     logger.error('Staff login error', { error: error.message });
     res.status(500).json({ success: false, message: 'Could not sign you in. Please try again.' });
+  }
+};
+
+// POST /business/signup — public. The Business Suite front door: a clinic,
+// shop or farm signs up with business name + email + password and goes
+// straight in. No vet registration, no verification email (those emails were
+// not reaching people abroad). Starts a 30-day Clinic-tier trial.
+const SIGNUP_TYPES = { clinic: 'vet', shop: 'shop_owner', farm: 'kennel_owner' };
+const COUNTRY_PRESETS = {
+  'Saudi Arabia': { currency: 'SAR', currencySymbol: 'SR', tzOffsetMinutes: 180, tax: { enabled: true, name: 'VAT', rate: 15, inclusive: true } },
+  'United Arab Emirates': { currency: 'AED', currencySymbol: 'AED', tzOffsetMinutes: 240, tax: { enabled: true, name: 'VAT', rate: 5, inclusive: true } },
+  Nigeria: { currency: 'NGN', currencySymbol: '₦', tzOffsetMinutes: 60 },
+};
+export const businessSignup = async (req, res) => {
+  const b = req.body || {};
+  const businessName = String(b.businessName || '').trim().slice(0, 120);
+  const email = String(b.email || '').trim().toLowerCase();
+  const password = String(b.password || '');
+  const phone = String(b.phone || '').trim().slice(0, 30) || null;
+  const country = String(b.country || '').trim().slice(0, 60) || null;
+  const role = SIGNUP_TYPES[b.businessType] || 'vet';
+  if (businessName.length < 2) return res.status(400).json({ success: false, message: 'Enter your business name.' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ success: false, message: 'Enter a valid email address.' });
+  if (password.length < 8) return res.status(400).json({ success: false, message: 'Password must be at least 8 characters.' });
+  try {
+    if (await User.exists({ email })) return res.status(409).json({ success: false, code: 'EXISTS', message: 'An account with this email already exists. Please sign in.' });
+    const { data, error } = await supabaseAdmin.auth.admin.createUser({
+      email, password, email_confirm: true,
+      user_metadata: { name: businessName, role, businessOnly: true },
+    });
+    if (error) {
+      const exists = /already|registered|exists/i.test(error.message || '');
+      return res.status(exists ? 409 : 400).json({ success: false, code: exists ? 'EXISTS' : undefined, message: exists ? 'An account with this email already exists. Please sign in.' : error.message });
+    }
+    const until = new Date(Date.now() + 30 * 86400000);
+    const user = await User.create({
+      supabaseId: data.user.id, name: businessName, email, password: 'supabase_managed', role, businessOnly: true,
+      businessAddon: { activeUntil: until }, plan: { tier: 'clinic', activeUntil: until },
+    });
+    await BusinessProfile.create({ owner: user._id, headerName: businessName, phone, email, country, ...(COUNTRY_PRESETS[country] || {}) });
+    logActivity(user._id, role, 'business.signup', { country });
+    res.status(201).json({ success: true, data: { email } });
+  } catch (error) {
+    logger.error('Business signup error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not create your account. Please try again.' });
   }
 };
 
