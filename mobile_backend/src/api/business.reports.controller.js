@@ -141,37 +141,44 @@ export const updateBusinessProfile = async (req, res) => {
 };
 
 // ── RECEIPT (data for a printable/shareable receipt) ─────────────────────────
+/**
+ * The letterhead for receipts, invoices and statements. Receipt Settings win;
+ * anything left blank falls back to what the business registered on its
+ * listing, so no document ever goes out nameless.
+ */
+export async function businessIdentity(ownerId) {
+  const [profile, pro] = await Promise.all([
+    BusinessProfile.findOne({ owner: ownerId }).lean(),
+    Professional.findOne({ userId: ownerId }).select('name businessName address phone email vcnNumber role').lean().catch(() => null),
+  ]);
+  const proAddress = typeof pro?.address === 'string' ? pro.address : null;
+  return { profile, business: {
+    headerName: profile?.headerName || pro?.businessName || pro?.name || null, logoUrl: profile?.logoUrl || null,
+    addressLine: profile?.addressLine || proAddress, phone: profile?.phone || pro?.phone || null,
+    email: profile?.email || pro?.email || null, footerNote: profile?.footerNote || 'Thank you for your patronage!',
+    paymentDetails: profile?.paymentDetails || null,
+    vetName: pro?.role === 'vet' ? pro.name || null : null, vcnNumber: pro?.role === 'vet' ? pro.vcnNumber || null : null,
+    city: profile?.city || null, country: profile?.country || null, website: profile?.website || null,
+    currency: profile?.currency || 'NGN', currencySymbol: profile?.currencySymbol || '₦', locale: profile?.locale || 'en',
+    tax: profile?.tax?.enabled ? { name: profile.tax.name || 'VAT', number: profile.tax.number || null, rate: profile.tax.rate || 0, inclusive: !!profile.tax.inclusive } : null,
+  } };
+}
+
 export const getReceipt = async (req, res) => {
   const ctx = await ctxFor(req, res);
   if (!ctx) return;
   try {
     const sale = await Sale.findOne({ _id: req.params.saleId, owner: ctx.ownerId }).lean();
     if (!sale) return res.status(404).json({ success: false, message: 'Sale not found.' });
-    const [profile, pro, patient] = await Promise.all([
-      BusinessProfile.findOne({ owner: ctx.ownerId }).lean(),
-      // Every clinic/shop already registered its name, address and phone on its
-      // listing — use those until the owner fills in Receipt Settings, so no
-      // receipt ever goes out as a nameless "Sales Receipt".
-      Professional.findOne({ userId: ctx.ownerId }).select('name businessName address phone email vcnNumber role').lean().catch(() => null),
+    const [{ profile, business }, patient] = await Promise.all([
+      businessIdentity(ctx.ownerId),
       sale.patient ? Patient.findOne({ _id: sale.patient, vet: ctx.ownerId }).select('name species breed').lean().catch(() => null) : null,
     ]);
     const prefix = profile?.receiptPrefix ? `${profile.receiptPrefix}-` : '';
     const receiptNo = `${prefix}${String(sale._id).slice(-6).toUpperCase()}`;
-    const proAddress = typeof pro?.address === 'string' ? pro.address
-      : [pro?.address?.street, pro?.address?.city, pro?.address?.state].filter(Boolean).join(', ') || null;
     res.json({ success: true, data: {
       patient: patient ? { name: patient.name, species: patient.species || null, breed: patient.breed || null } : null,
-      business: {
-        headerName: profile?.headerName || pro?.businessName || pro?.name || null, logoUrl: profile?.logoUrl || null,
-        addressLine: profile?.addressLine || proAddress, phone: profile?.phone || pro?.phone || null,
-        email: profile?.email || pro?.email || null, footerNote: profile?.footerNote || 'Thank you for your patronage!',
-        paymentDetails: profile?.paymentDetails || null,
-        vetName: pro?.role === 'vet' ? pro.name || null : null, vcnNumber: pro?.role === 'vet' ? pro.vcnNumber || null : null,
-        city: profile?.city || null, country: profile?.country || null, website: profile?.website || null,
-        currency: profile?.currency || 'NGN', currencySymbol: profile?.currencySymbol || '₦', locale: profile?.locale || 'en',
-        // Tax identity for the receipt header (the number the law wants shown).
-        tax: profile?.tax?.enabled ? { name: profile.tax.name || 'VAT', number: profile.tax.number || null, rate: profile.tax.rate || 0, inclusive: !!profile.tax.inclusive } : null,
-      },
+      business,
       receiptNo, sale,
     } });
   } catch (error) {

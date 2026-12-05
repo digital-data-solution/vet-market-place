@@ -42,8 +42,7 @@ import {
   getPatientClinical,
 } from '../api/practice.clinical.controller.js';
 import {
-  listFees, createFee, updateFee, deleteFee, listPatientInvoices, listOutstanding,
-} from '../api/practice.billing.controller.js';
+  listFees, createFee, updateFee, deleteFee, listPatientInvoices, listOutstanding, getClientStatement } from '../api/practice.billing.controller.js';
 import {
   listAppointments, createAppointment, updateAppointment, deleteAppointment, listReminders, markReminder,
 } from '../api/practice.schedule.controller.js';
@@ -94,6 +93,7 @@ router.put('/fees/:id',    updateFee);
 router.delete('/fees/:id', deleteFee);
 router.get('/patients/:patientId/invoices', listPatientInvoices);
 router.get('/outstanding', listOutstanding);
+router.get('/clients/:clientId/statement', getClientStatement);
 
 // Diary + reminders
 router.get('/appointments',        listAppointments);

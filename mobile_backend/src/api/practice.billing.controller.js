@@ -7,8 +7,11 @@
 import FeeItem from '../models/FeeItem.js';
 import Sale from '../models/Sale.js';
 import Patient from '../models/Patient.js';
+import Client from '../models/Client.js';
+import BusinessProfile from '../models/BusinessProfile.js';
 import logger from '../lib/logger.js';
 import { requireVet } from './practice.controller.js';
+import { businessIdentity } from './business.reports.controller.js';
 
 // A sensible starting list a vet can edit — prices left at 0 so we never
 // guess what a clinic charges.
@@ -122,3 +125,74 @@ export function withBalance(s) {
   const balance = Math.round(((s.total || 0) - (s.amountPaid || 0)) * 100) / 100;
   return { ...s, balance: balance > 0 ? balance : 0, paymentStatus: balance <= 0 ? 'paid' : (s.amountPaid > 0 ? 'part_paid' : 'unpaid') };
 }
+
+// ── Monthly client statement ─────────────────────────────────────────────────
+/**
+ * Pure. Given every bill of one client (with its payments), build the
+ * statement for [start, end): balance brought forward, each bill and payment
+ * in date order with a running balance, and the balance carried forward.
+ * Older bills with no payments[] list count amountPaid as paid on the bill date.
+ */
+export function buildStatement(sales, start, end) {
+  const t = (d) => new Date(d).getTime();
+  const s0 = t(start); const e0 = t(end);
+  const r2 = (n) => Math.round(n * 100) / 100;
+  let opening = 0;
+  const lines = [];
+  for (const s of sales) {
+    const created = t(s.createdAt);
+    if (created >= e0) continue;
+    const ref = String(s._id).slice(-6).toUpperCase();
+    const pays = (s.payments && s.payments.length)
+      ? s.payments.map((p) => ({ at: p.at || s.createdAt, amount: Number(p.amount) || 0, method: p.method }))
+      : (s.amountPaid ? [{ at: s.createdAt, amount: Number(s.amountPaid) || 0, method: s.paymentMethod }] : []);
+    if (created < s0) opening += s.total || 0;
+    else {
+      const what = [...(s.serviceItems || []).map((x) => x.name), ...(s.items || []).map((x) => x.productName)].filter(Boolean);
+      lines.push({ date: s.createdAt, type: 'bill', ref, saleId: String(s._id), patient: s.patient?.name || null,
+        description: what.join(', ').slice(0, 160) || 'Bill', charge: r2(s.total || 0), discount: s.discount || 0 });
+    }
+    for (const p of pays) {
+      const at = t(p.at);
+      if (at >= e0) continue;
+      if (at < s0) opening -= p.amount;
+      else lines.push({ date: p.at, type: 'payment', ref, saleId: String(s._id), description: `Payment${p.method ? ` (${p.method})` : ''}`, paid: r2(p.amount) });
+    }
+  }
+  // Bill before its own payment when they share a timestamp.
+  lines.sort((a, b) => t(a.date) - t(b.date) || (a.type === 'bill' ? -1 : 1));
+  let bal = r2(opening);
+  let charges = 0; let paid = 0;
+  for (const l of lines) {
+    if (l.type === 'bill') { bal = r2(bal + l.charge); charges += l.charge; } else { bal = r2(bal - l.paid); paid += l.paid; }
+    l.balance = bal;
+  }
+  return { openingBalance: r2(opening), charges: r2(charges), paid: r2(paid), closingBalance: bal, lines };
+}
+
+// GET /clients/:clientId/statement?month=YYYY-MM  (defaults to this month)
+export const getClientStatement = async (req, res) => {
+  const ctx = await requireVet(req, res);
+  if (!ctx) return;
+  try {
+    const client = await Client.findOne({ _id: req.params.clientId, vet: ctx.userId }).select('name phone email address').lean();
+    if (!client) return res.status(404).json({ success: false, message: 'Client not found.' });
+    const profile = await BusinessProfile.findOne({ owner: ctx.userId }).select('tzOffsetMinutes').lean();
+    const off = typeof profile?.tzOffsetMinutes === 'number' ? profile.tzOffsetMinutes : 60;
+    const local = new Date(Date.now() + off * 60000);
+    const ym = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : local.toISOString().slice(0, 7);
+    const [y, m] = ym.split('-').map(Number);
+    if (m < 1 || m > 12) return res.status(400).json({ success: false, message: 'Pick a valid month.' });
+    const start = new Date(Date.UTC(y, m - 1, 1) - off * 60000);
+    const end = new Date(Date.UTC(y, m, 1) - off * 60000);
+
+    const patientIds = (await Patient.find({ vet: ctx.userId, client: client._id }).select('_id').lean()).map((p) => p._id);
+    const sales = await Sale.find({ owner: ctx.userId, createdAt: { $lt: end }, $or: [{ client: client._id }, { patient: { $in: patientIds } }] })
+      .populate('patient', 'name').sort({ createdAt: 1 }).lean();
+    const { business } = await businessIdentity(ctx.userId);
+    res.json({ success: true, data: { month: ym, client, business, ...buildStatement(sales, start, end) } });
+  } catch (error) {
+    logger.error('Client statement error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to build the statement.' });
+  }
+};
