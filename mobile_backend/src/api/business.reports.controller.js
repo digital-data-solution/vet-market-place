@@ -191,6 +191,7 @@ export async function businessIdentity(ownerId) {
     vetName: pro?.role === 'vet' ? pro.name || null : null, vcnNumber: pro?.role === 'vet' ? pro.vcnNumber || null : null,
     city: profile?.city || null, country: profile?.country || null, website: profile?.website || null,
     currency: profile?.currency || 'NGN', currencySymbol: profile?.currencySymbol || '₦', locale: profile?.locale || 'en',
+    tzOffsetMinutes: profile?.tzOffsetMinutes ?? null,
     tax: profile?.tax?.enabled ? { name: profile.tax.name || 'VAT', number: profile.tax.number || null, rate: profile.tax.rate || 0, inclusive: !!profile.tax.inclusive } : null,
   } };
 }
