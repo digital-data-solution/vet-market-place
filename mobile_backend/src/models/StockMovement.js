@@ -19,7 +19,7 @@ const stockMovementSchema = new mongoose.Schema(
 
     type: {
       type: String,
-      enum: ['initial', 'restock', 'sale', 'return', 'adjustment', 'damage'],
+      enum: ['initial', 'restock', 'sale', 'return', 'adjustment', 'damage', 'clinic_use'],
       required: true,
     },
     quantityChange: { type: Number, required: true }, // signed: +restock/return, -sale/damage
@@ -36,6 +36,13 @@ const stockMovementSchema = new mongoose.Schema(
 
     // Links a movement back to the Sale it belonged to (for sale movements).
     sale: { type: mongoose.Schema.Types.ObjectId, ref: 'Sale', default: null },
+
+    // Clinic use (consumables / drugs used in treatment, not sold): which
+    // patient or visit it went to; `usage` groups the lines of one entry.
+    patient:   { type: mongoose.Schema.Types.ObjectId, ref: 'Patient', default: null },
+    treatment: { type: mongoose.Schema.Types.ObjectId, ref: 'TreatmentRecord', default: null },
+    usage:     { type: mongoose.Schema.Types.ObjectId, default: null },
+    unitCostAtUse: { type: Number, default: null }, // cost snapshot so usage reports show value
   },
   { timestamps: true }, // createdAt is the ledger timestamp; docs are never updated
 );
@@ -43,5 +50,6 @@ const stockMovementSchema = new mongoose.Schema(
 stockMovementSchema.index({ owner: 1, createdAt: -1 });
 stockMovementSchema.index({ product: 1, createdAt: -1 });
 stockMovementSchema.index({ owner: 1, staff: 1, createdAt: -1 });
+stockMovementSchema.index({ owner: 1, patient: 1, createdAt: -1 }, { partialFilterExpression: { patient: { $type: 'objectId' } } });
 
 export default mongoose.model('StockMovement', stockMovementSchema);

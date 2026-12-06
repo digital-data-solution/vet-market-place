@@ -650,6 +650,9 @@ export const getControlledRegister = async (req, res) => {
     const saleIds = moves.filter((m) => m.sale).map((m) => m.sale);
     const sales = saleIds.length ? await Sale.find({ _id: { $in: saleIds } }).select('patient customerName').populate('patient', 'name species').lean() : [];
     const saleById = new Map(sales.map((s) => [String(s._id), s]));
+    const upIds = moves.filter((m) => m.patient).map((m) => m.patient);
+    const ups = upIds.length ? await Patient.find({ _id: { $in: upIds }, vet: ctx.userId }).select('name species').lean() : [];
+    const usePatients = new Map(ups.map((x) => [String(x._id), `${x.name}${x.species ? ` (${x.species})` : ''}`]));
     const data = products.map((p) => ({
       product: p,
       entries: moves.filter((m) => String(m.product) === String(p._id)).map((m) => {
@@ -657,7 +660,8 @@ export const getControlledRegister = async (req, res) => {
         return {
           at: m.createdAt, type: m.type, change: m.quantityChange, balance: m.quantityAfter, by: m.staffName,
           reason: m.reason || null,
-          patient: s?.patient ? `${s.patient.name}${s.patient.species ? ` (${s.patient.species})` : ''}` : null,
+          patient: s?.patient ? `${s.patient.name}${s.patient.species ? ` (${s.patient.species})` : ''}`
+            : (m.patient && usePatients.get(String(m.patient))) || null,
           client: s?.customerName || null,
         };
       }),
@@ -1273,5 +1277,136 @@ export const staffMe = async (req, res) => {
   } catch (error) {
     logger.error('Staff me error', { error: error.message });
     res.status(500).json({ success: false, message: 'Failed to load profile.' });
+  }
+};
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CLINIC USE — consumables and drugs taken from the store for treatment or
+// ward use (not sold): IV fluids, cotton wool, syringes, injectables…
+// Stock comes down at once, each line is attributed (who, when, which
+// patient/visit) and costed, so the owner can see where the store goes.
+// ─────────────────────────────────────────────────────────────────────────────
+const qty2 = (v) => Math.round((Number(v) || 0) * 100) / 100; // allow 2.5 ml etc.
+
+// POST /clinic-use { items:[{productId, quantity}], patientId?, treatmentId?, note? }
+export const recordClinicUse = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  if (blocked(ctx, res, 'sell')) return;
+  if (heldForWrite(ctx, res)) return;
+  const items = Array.isArray(req.body.items) ? req.body.items.slice(0, 50) : [];
+  if (!items.length) return res.status(400).json({ success: false, message: 'Add at least one item used.' });
+  const note = String(req.body.note || '').trim().slice(0, 300) || null;
+  const done = [];
+  try {
+    const links = await resolveClinicalLinks(ctx.userId, req.body);
+    if (links.error) return res.status(404).json({ success: false, message: links.error });
+    const ids = items.map((i) => i.productId).filter((id) => mongoose.isValidObjectId(id));
+    const products = await Product.find({ _id: { $in: ids }, owner: ctx.userId, isActive: true });
+    const byId = new Map(products.map((p) => [String(p._id), p]));
+    const lines = [];
+    for (const raw of items) {
+      const p = byId.get(String(raw.productId)); const q = qty2(raw.quantity);
+      if (!p) return res.status(404).json({ success: false, message: 'One of the items is no longer in the store list.' });
+      if (q <= 0) return res.status(400).json({ success: false, message: `Enter how much ${p.name} was used.` });
+      lines.push({ p, q });
+    }
+    const actor = await actorFor(ctx, req);
+    const usage = new mongoose.Types.ObjectId();
+    for (const { p, q } of lines) {
+      const ok = await Product.findOneAndUpdate({ _id: p._id, owner: ctx.userId, quantity: { $gte: q } }, { $inc: { quantity: -q } }, { new: true });
+      if (!ok) {
+        for (const d of done) await Product.updateOne({ _id: d.p._id, owner: ctx.userId }, { $inc: { quantity: d.q } });
+        return res.status(409).json({ success: false, code: 'INSUFFICIENT_STOCK', message: `The store shows only ${p.quantity} ${p.unit || ''} of ${p.name}. Restock it or correct the count first.` });
+      }
+      done.push({ p, q, after: ok.quantity });
+    }
+    const movements = [];
+    for (const { p, q, after } of done) {
+      let lotNote = null;
+      if (p.trackBatches) {
+        const { touched } = await depleteBatches(ctx.userId, p._id, q, p.stockPolicy);
+        if (touched.length) lotNote = touched.map((t) => `${t.lotNumber || 'lot'}×${t.taken}`).join(', ');
+      }
+      movements.push({ owner: ctx.userId, product: p._id, productName: p.name, type: 'clinic_use',
+        quantityChange: -q, quantityBefore: after + q, quantityAfter: after,
+        unitCostAtUse: p.costPrice || 0, reason: [note || (links.patient ? 'Used in treatment' : 'Used in clinic'), lotNote].filter(Boolean).join(' · '),
+        staff: actor.staffId, staffName: actor.staffName, patient: links.patient, treatment: links.treatment, usage });
+    }
+    await StockMovement.insertMany(movements);
+    logActivity(ctx.userId, ctx.user.role, 'business.clinic_use', { items: movements.length, staff: actor.staffName });
+    res.status(201).json({ success: true, data: { usage, items: movements.length,
+      cost: Math.round(movements.reduce((s, m) => s + (m.unitCostAtUse || 0) * -m.quantityChange, 0) * 100) / 100 } });
+  } catch (error) {
+    for (const d of done) await Product.updateOne({ _id: d.p._id, owner: ctx.userId }, { $inc: { quantity: d.q } }).catch(() => {});
+    logger.error('Clinic use error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to record the items used.' });
+  }
+};
+
+// GET /clinic-use?patientId=&treatmentId=&from=&to= — usage entries, newest first.
+export const listClinicUse = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  try {
+    const f = { owner: ctx.userId, type: 'clinic_use' };
+    if (req.query.patientId && mongoose.isValidObjectId(req.query.patientId)) f.patient = req.query.patientId;
+    if (req.query.treatmentId && mongoose.isValidObjectId(req.query.treatmentId)) f.treatment = req.query.treatmentId;
+    if (req.query.from || req.query.to) { f.createdAt = {}; if (req.query.from) f.createdAt.$gte = new Date(req.query.from); if (req.query.to) f.createdAt.$lte = new Date(req.query.to); }
+    const moves = await StockMovement.find(f).sort({ createdAt: -1 }).limit(1000).populate('patient', 'name species').lean();
+    const groups = new Map();
+    for (const m of moves) {
+      const k = String(m.usage || m._id);
+      if (!groups.has(k)) groups.set(k, { usage: k, at: m.createdAt, by: m.staffName, note: m.reason, patient: m.patient ? { _id: m.patient._id, name: m.patient.name, species: m.patient.species || null } : null, treatment: m.treatment || null, items: [], cost: 0 });
+      const g = groups.get(k);
+      g.items.push({ product: m.product, name: m.productName, quantity: -m.quantityChange });
+      g.cost = Math.round((g.cost + (m.unitCostAtUse || 0) * -m.quantityChange) * 100) / 100;
+    }
+    res.json({ success: true, data: [...groups.values()].slice(0, 200) });
+  } catch (error) {
+    logger.error('List clinic use error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to load clinic use.' });
+  }
+};
+
+// GET /store-report?from=&to= — what came in and where it went, per item, with cost.
+export const getStoreReport = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  if (blocked(ctx, res, 'viewReports')) return;
+  try {
+    const to = req.query.to ? new Date(req.query.to) : new Date();
+    const from = req.query.from ? new Date(req.query.from) : new Date(to.getFullYear(), to.getMonth(), 1);
+    const [products, moves] = await Promise.all([
+      Product.find({ owner: ctx.userId }).select('name unit quantity costPrice isActive isControlled').lean(),
+      StockMovement.find({ owner: ctx.userId, createdAt: { $gte: from, $lte: to } }).select('product type quantityChange unitCost unitCostAtUse unitPrice patient').lean(),
+    ]);
+    const rows = new Map(products.map((p) => [String(p._id), { _id: p._id, name: p.name, unit: p.unit, onHand: p.quantity, isControlled: !!p.isControlled,
+      cameIn: 0, sold: 0, clinicUse: 0, damaged: 0, adjusted: 0, returned: 0, clinicUseCost: 0, lostCost: 0, cost: p.costPrice || 0 }]));
+    for (const m of moves) {
+      const r = rows.get(String(m.product)); if (!r) continue;
+      const q = m.quantityChange;
+      if (m.type === 'initial' || m.type === 'restock') r.cameIn += q;
+      else if (m.type === 'sale') r.sold += -q;
+      else if (m.type === 'return') r.returned += q;
+      else if (m.type === 'clinic_use') { r.clinicUse += -q; r.clinicUseCost += -q * (m.unitCostAtUse ?? r.cost); }
+      else if (m.type === 'damage') { r.damaged += -q; r.lostCost += -q * r.cost; }
+      else if (m.type === 'adjustment') { r.adjusted += q; if (q < 0) r.lostCost += -q * r.cost; }
+    }
+    const round = (n) => Math.round(n * 100) / 100;
+    const list = [...rows.values()].filter((r) => r.cameIn || r.sold || r.clinicUse || r.damaged || r.adjusted || r.returned)
+      .map((r) => ({ ...r, cameIn: round(r.cameIn), sold: round(r.sold), clinicUse: round(r.clinicUse), damaged: round(r.damaged), adjusted: round(r.adjusted), clinicUseCost: round(r.clinicUseCost), lostCost: round(r.lostCost) }))
+      .sort((a, b) => (b.clinicUseCost + b.lostCost) - (a.clinicUseCost + a.lostCost) || a.name.localeCompare(b.name));
+    const sum = (k) => round(list.reduce((s, r) => s + r[k], 0));
+    const useMoves = moves.filter((m) => m.type === 'clinic_use');
+    res.json({ success: true, data: {
+      from, to, items: list,
+      totals: { clinicUseCost: sum('clinicUseCost'), lostCost: sum('lostCost'), clinicUseEntries: useMoves.length,
+        onPatients: useMoves.filter((m) => m.patient).length, generalUse: useMoves.filter((m) => !m.patient).length },
+    } });
+  } catch (error) {
+    logger.error('Store report error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to build the store report.' });
   }
 };

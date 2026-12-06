@@ -30,6 +30,7 @@ import {
   verifyStaffPin,
   staffLogin,
   staffMe,
+  recordClinicUse, listClinicUse, getStoreReport,
 } from '../api/business.controller.js';
 import businessAuth from '../middlewares/businessAuth.js';
 
@@ -65,6 +66,11 @@ router.post('/batches/:batchId/write-off', writeOffBatch);
 // Audit log
 router.get('/movements', listMovements);
 router.get('/controlled-register', getControlledRegister);
+
+// Clinic use (consumables / drugs used in treatment) + store report
+router.post('/clinic-use', recordClinicUse);
+router.get('/clinic-use',  listClinicUse);
+router.get('/store-report', getStoreReport);
 
 // Point of sale
 router.post('/sales',        createSale);
