@@ -130,9 +130,15 @@ export const getPracticeStatus = async (req, res) => {
   if (!ctx) return;
   try {
     const patientCount = await Patient.countDocuments({ vet: ctx.userId, isActive: true });
-    const active = isAddonActive(ctx.professional);
-    const until = ctx.professional.practiceAddon?.activeUntil;
+    const practiceActive = isAddonActive(ctx.professional);
     const owner = await User.findById(ctx.userId).select('plan businessAddon');
+    // Practice Records is part of the Business Suite: an active Suite plan (or
+    // trial) counts as paid here too, so clinics are never asked to pay twice.
+    const suiteUntil = [owner?.businessAddon?.activeUntil, owner?.plan?.tier && owner.plan.tier !== 'free' ? owner.plan.activeUntil : null]
+      .filter((d) => d && new Date(d) > new Date()).sort((a, b) => new Date(b) - new Date(a))[0] || null;
+    const active = practiceActive || !!suiteUntil;
+    const practiceUntil = practiceActive ? ctx.professional.practiceAddon.activeUntil : null;
+    const until = [practiceUntil, suiteUntil].filter(Boolean).sort((a, b) => new Date(b) - new Date(a))[0] || null;
     const tier = resolveTier(owner, active);
     res.json({
       success: true,
@@ -144,6 +150,7 @@ export const getPracticeStatus = async (req, res) => {
         maxPatients: tier.maxPatients === Infinity ? null : tier.maxPatients,
         atLimit: patientCount >= tier.maxPatients,
         addonActive: active,
+        includedInBusinessSuite: !!suiteUntil,
         activeUntil: active ? until : null,
         daysRemaining: active ? Math.ceil((new Date(until) - new Date()) / (1000 * 60 * 60 * 24)) : 0,
       },
@@ -339,7 +346,8 @@ export const createPatient = async (req, res) => {
     // Tier-based patient cap (scales solo vet → hospital). Legacy add-on holders
     // map to the Clinic tier for backward compatibility.
     const owner = await User.findById(ctx.userId).select('plan businessAddon');
-    const tier = resolveTier(owner, isAddonActive(ctx.professional));
+    const suiteOn = [owner?.businessAddon?.activeUntil].some((d) => d && new Date(d) > new Date());
+    const tier = resolveTier(owner, isAddonActive(ctx.professional) || suiteOn);
     const count = await Patient.countDocuments({ vet: ctx.userId, isActive: true });
     if (count >= tier.maxPatients) {
       const nt = nextTier(tier.key);
