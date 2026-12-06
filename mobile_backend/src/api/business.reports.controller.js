@@ -17,7 +17,8 @@ import Professional from '../models/Professional.js';
 import Patient from '../models/Patient.js';
 import CreditNote from '../models/CreditNote.js';
 import QRCode from 'qrcode';
-import { isSaudiVat } from '../lib/zatca.js';
+import { isSaudiVat, zatcaReadiness } from '../lib/zatca.js';
+import { ZatcaDevice, onboard, phase2Missing, reportDoc } from '../lib/zatca/device.js';
 import logger from '../lib/logger.js';
 import { resolveEntitlements, MODULES } from '../config/entitlements.js';
 
@@ -211,7 +212,8 @@ export const getReceipt = async (req, res) => {
     let zatca = null; let creditNote = null;
     if (sale.zatca?.qr) {
       zatca = {
-        qrDataUrl: await QRCode.toDataURL(sale.zatca.qr, { margin: 1, width: 220 }),
+        qrDataUrl: await QRCode.toDataURL(sale.zatca.qr, { margin: 1, width: 260 }),
+        signed: !!sale.zatca.hash, reportStatus: sale.zatca.report?.status || null,
         invoiceNo: sale.invoiceNo, uuid: sale.invoiceUuid, issuedAt: sale.zatca.issuedAt,
         sellerNameAr: profile?.zatca?.sellerNameAr || null, vatNumber: profile?.tax?.number || null, crNumber: profile?.zatca?.crNumber || null,
         address: [profile?.zatca?.buildingNo, profile?.zatca?.street, profile?.zatca?.district, profile?.zatca?.city, profile?.zatca?.postalCode].filter(Boolean).join(', ') || null,
@@ -220,7 +222,8 @@ export const getReceipt = async (req, res) => {
     if (sale.creditNote) {
       const cn = await CreditNote.findOne({ _id: sale.creditNote, owner: ctx.ownerId }).lean();
       if (cn) creditNote = { _id: cn._id, invoiceNo: cn.invoiceNo, reason: cn.reason, total: cn.total, refunded: cn.refunded, createdAt: cn.createdAt,
-        qrDataUrl: cn.zatca?.qr ? await QRCode.toDataURL(cn.zatca.qr, { margin: 1, width: 220 }) : null };
+        qrDataUrl: cn.zatca?.qr ? await QRCode.toDataURL(cn.zatca.qr, { margin: 1, width: 260 }) : null,
+        signed: !!cn.zatca?.hash, reportStatus: cn.zatca?.report?.status || null };
     }
     res.json({ success: true, data: {
       patient: patient ? { name: patient.name, species: patient.species || null, breed: patient.breed || null } : null,
@@ -471,4 +474,73 @@ export const verifyOwnerPin = async (req, res) => {
     logger.error('Verify owner pin error', { error: error.message });
     res.status(500).json({ success: false, message: 'Failed to verify PIN.' });
   }
+};
+
+
+// ── ZATCA phase 2 (Fatoora) connection ──────────────────────────────────────
+const zatcaView = async (ownerId) => {
+  const [profile, device] = await Promise.all([
+    BusinessProfile.findOne({ owner: ownerId }).select('tax zatca headerName').lean(),
+    ZatcaDevice.findOne({ owner: ownerId }).lean(),
+  ]);
+  const since = device?.onboardedAt || new Date(0);
+  const [reported, pending, rejected] = await Promise.all(['REPORTED', 'PENDING', 'REJECTED'].map(async (st) =>
+    (await Sale.countDocuments({ owner: ownerId, 'zatca.report.status': st, createdAt: { $gte: since } }))
+    + (await CreditNote.countDocuments({ owner: ownerId, 'zatca.report.status': st, createdAt: { $gte: since } }))));
+  return {
+    profile,
+    data: {
+      status: device?.status || 'none', env: device?.env || null, onboardedAt: device?.onboardedAt || null,
+      certExpiresAt: device?.certExpiresAt || null, lastError: device?.status === 'failed' ? device.lastError : null,
+      missing: [...zatcaReadiness(profile), ...phase2Missing(profile)],
+      counts: { reported, pending, rejected },
+    },
+  };
+};
+
+// GET /zatca — phase-2 connection status for Receipt Settings.
+export const getZatcaStatus = async (req, res) => {
+  const ctx = await ctxFor(req, res);
+  if (!ctx) return;
+  try { res.json({ success: true, data: (await zatcaView(ctx.ownerId)).data }); }
+  catch (error) { logger.error('ZATCA status error', { error: error.message }); res.status(500).json({ success: false, message: 'Failed to load ZATCA status.' }); }
+};
+
+// POST /zatca/connect { otp, env? } — onboard with the OTP from the Fatoora portal.
+const connecting = new Set();
+export const connectZatca = async (req, res) => {
+  const ctx = await ctxFor(req, res);
+  if (!ctx) return;
+  if (ctx.staff) return res.status(403).json({ success: false, message: 'Only the owner can connect to ZATCA.' });
+  const otp = String(req.body?.otp || '').trim();
+  if (!/^\d{6}$/.test(otp)) return res.status(400).json({ success: false, message: 'Enter the 6-digit OTP from the Fatoora portal.' });
+  // Trial / demo accounts always use ZATCA's public test system.
+  const env = req.isTrial ? 'sandbox' : (['sandbox', 'simulation', 'production'].includes(req.body?.env) ? req.body.env : 'production');
+  const key = String(ctx.ownerId);
+  if (connecting.has(key)) return res.status(409).json({ success: false, message: 'Already connecting — please wait.' });
+  connecting.add(key);
+  try {
+    const { profile, data } = await zatcaView(ctx.ownerId);
+    if (!profile?.zatca?.enabled) return res.status(400).json({ success: false, message: 'Switch on Saudi e-invoicing (ZATCA) and save first.' });
+    if (data.missing.length) return res.status(400).json({ success: false, message: `Fill these in and save first: ${data.missing.join(', ')}.` });
+    const out = await onboard(ctx.ownerId, profile, { otp, env });
+    if (!out.ok) return res.status(400).json({ success: false, message: out.message });
+    res.json({ success: true, message: out.message, data: (await zatcaView(ctx.ownerId)).data });
+  } catch (error) {
+    logger.error('ZATCA connect error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not reach ZATCA. Please try again.' });
+  } finally { connecting.delete(key); }
+};
+
+// POST /zatca/retry — report anything still pending now.
+export const retryZatca = async (req, res) => {
+  const ctx = await ctxFor(req, res);
+  if (!ctx) return;
+  try {
+    for (const M of [Sale, CreditNote]) {
+      const due = await M.find({ owner: ctx.ownerId, 'zatca.report.status': 'PENDING' }).select('_id').sort({ createdAt: 1 }).limit(50).lean();
+      for (const d of due) await reportDoc(M, d._id);
+    }
+    res.json({ success: true, data: (await zatcaView(ctx.ownerId)).data });
+  } catch (error) { logger.error('ZATCA retry error', { error: error.message }); res.status(500).json({ success: false, message: 'Retry failed.' }); }
 };

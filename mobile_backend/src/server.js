@@ -62,6 +62,13 @@ startMediaCleanupJob();
 startAdminNotificationDispatchJob();
 startEmailQueueWorker();
 startSocialPostingJobs();
+// ZATCA: re-send any invoice not yet reported (must reach ZATCA within 24 h).
+{
+  const { retryPending } = await import('./lib/zatca/device.js');
+  const { default: SaleM } = await import('./models/Sale.js');
+  const { default: CNM } = await import('./models/CreditNote.js');
+  setInterval(() => retryPending([SaleM, CNM]).catch(() => {}), 5 * 60 * 1000).unref?.();
+}
 
 const PORT = process.env.PORT || 5000;
 

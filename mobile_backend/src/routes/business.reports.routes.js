@@ -12,6 +12,9 @@ import {
   getSettings,
   setOwnerPin,
   verifyOwnerPin,
+  getZatcaStatus,
+  connectZatca,
+  retryZatca,
 } from '../api/business.reports.controller.js';
 import businessAuth from '../middlewares/businessAuth.js';
 
@@ -27,6 +30,11 @@ router.post('/verify-owner-pin', verifyOwnerPin);
 // Receipt identity (logo/header/footer)
 router.get('/business-profile', getBusinessProfile);
 router.put('/business-profile', updateBusinessProfile);
+
+// Saudi ZATCA phase 2 (Fatoora): connect with OTP, status, retry reporting
+router.get('/zatca', getZatcaStatus);
+router.post('/zatca/connect', connectZatca);
+router.post('/zatca/retry', retryZatca);
 
 // Receipt data for one sale
 router.get('/receipt/:saleId', getReceipt);

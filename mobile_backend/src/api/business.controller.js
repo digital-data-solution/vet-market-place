@@ -28,6 +28,8 @@ import Client from '../models/Client.js';
 import logger from '../lib/logger.js';
 import CreditNote from '../models/CreditNote.js';
 import { zatcaQr, nextInvoiceNo, newInvoiceUuid, zatcaReadiness } from '../lib/zatca.js';
+import { computeTotals } from '../lib/zatca/phase2.js';
+import { activeDevice, issueSigned, reportDoc } from '../lib/zatca/device.js';
 import { logActivity } from '../lib/activityLogger.js';
 import { signStaffToken } from '../lib/staffToken.js';
 import { supabaseAdmin } from '../lib/supabase.js';
@@ -794,7 +796,18 @@ export const createSale = async (req, res) => {
         : base * (rate / 100);             // add tax on top
       taxAmount = Math.round(taxAmount * 100) / 100;
     }
-    const total = rate > 0 && !tx.inclusive ? base + taxAmount : base;
+    let total = rate > 0 && !tx.inclusive ? base + taxAmount : base;
+    // Phase 2: the signed XML is the legal invoice, so the receipt uses its
+    // exact (halala-rounded) totals.
+    const device = zatcaOn ? await activeDevice(ctx.userId) : null;
+    const zLines = [
+      ...services.lines.map((x) => ({ name: x.name, quantity: x.quantity, unitPrice: x.unitPrice })),
+      ...lineItems.map((x) => ({ name: x.productName, quantity: x.quantity, unitPrice: x.unitPrice })),
+    ];
+    if (device) {
+      const zt = computeTotals(zLines, discount, !!tx.inclusive);
+      taxAmount = zt.vat; total = zt.payable;
+    }
     const taxSnapshot = { name: rate > 0 ? (tx.name || 'Tax') : null, rate, amount: taxAmount, inclusive: !!tx.inclusive };
     const actor = await actorFor(ctx, req);
 
@@ -818,14 +831,14 @@ export const createSale = async (req, res) => {
       ? Math.max(0, Math.min(Number(req.body.amountPaid) || 0, total))
       : (method === 'credit' ? 0 : total);
     let zatcaFields = {};
+    const issuedAt = new Date();
     if (zatcaOn) {
-      const issuedAt = new Date();
       zatcaFields = {
         invoiceNo: await nextInvoiceNo(ctx.userId), invoiceUuid: newInvoiceUuid(),
         zatca: { issuedAt, qr: zatcaQr({ sellerName: profile.zatca.sellerNameAr || profile.headerName, vatNumber: profile.tax.number, timestamp: issuedAt, total, vatAmount: taxAmount }) },
       };
     }
-    const sale = await Sale.create({
+    const saleDoc = {
       ...zatcaFields,
       owner: ctx.userId, items: lineItems, subtotal, discount, tax: taxSnapshot, total, costTotal,
       serviceItems: services.lines.length ? services.lines : undefined,
@@ -835,7 +848,14 @@ export const createSale = async (req, res) => {
       paymentMethod: method,
       customerName: req.body.customerName || links.clientName || null, customerPhone: req.body.customerPhone || links.clientPhone || null,
       staff: actor.staffId, staffName: actor.staffName, note: req.body.note || null,
-    });
+    };
+    const PAY = { cash: 'cash', transfer: 'transfer', card: 'card', pos: 'card', credit: 'credit' };
+    const sale = device
+      ? await issueSigned(device, profile, {
+        kind: 'invoice', number: String(saleDoc.invoiceNo), uuid: saleDoc.invoiceUuid, issuedAt, lines: zLines, discount, inclusive: !!tx.inclusive, paymentMethod: PAY[method] || 'cash',
+      }, (sg) => Sale.create({ ...saleDoc, zatca: { issuedAt, qr: sg.qr, icv: sg.icv, hash: sg.hash, xml: sg.xml, report: { status: 'PENDING', attempts: 0 } } }))
+      : await Sale.create(saleDoc);
+    if (device) reportDoc(Sale, sale._id).catch((e) => logger.warn('ZATCA report later', { error: e.message }));
 
     const movements = [];
     for (const li of lineItems) {
@@ -886,7 +906,7 @@ export const createCreditNote = async (req, res) => {
       ...(sale.items || []).map((x) => ({ name: x.productName, quantity: x.quantity, unitPrice: x.unitPrice, lineTotal: x.lineTotal })),
     ];
     const actor = await actorFor(ctx, req);
-    const cn = await CreditNote.create({
+    const cnDoc = {
       owner: ctx.userId, sale: sale._id, saleInvoiceNo: sale.invoiceNo || null, reason, lines,
       subtotal: sale.subtotal, discount: sale.discount || 0, tax: sale.tax, total: sale.total, costTotal: sale.costTotal || 0,
       refunded: refund, staffName: actor.staffName,
@@ -894,7 +914,17 @@ export const createCreditNote = async (req, res) => {
         invoiceNo: await nextInvoiceNo(ctx.userId), invoiceUuid: newInvoiceUuid(),
         zatca: { issuedAt, qr: zatcaQr({ sellerName: profile.zatca.sellerNameAr || profile.headerName, vatNumber: profile.tax?.number, timestamp: issuedAt, total: sale.total, vatAmount: sale.tax?.amount || 0 }) },
       } : {}),
-    });
+    };
+    // Phase 2 only for invoices that were themselves signed and reported.
+    const device = zatcaOn && sale.zatca?.hash ? await activeDevice(ctx.userId) : null;
+    const PAY = { cash: 'cash', transfer: 'transfer', card: 'card', pos: 'card', credit: 'credit' };
+    const cn = device
+      ? await issueSigned(device, profile, {
+        kind: 'credit', number: `CN-${cnDoc.invoiceNo}`, uuid: cnDoc.invoiceUuid, issuedAt, refNumber: String(sale.invoiceNo), reason,
+        lines: lines.map((l) => ({ name: l.name, quantity: l.quantity, unitPrice: l.unitPrice })), discount: sale.discount || 0, inclusive: !!sale.tax?.inclusive, paymentMethod: PAY[sale.paymentMethod] || 'cash',
+      }, (sg) => CreditNote.create({ ...cnDoc, zatca: { issuedAt, qr: sg.qr, icv: sg.icv, hash: sg.hash, xml: sg.xml, report: { status: 'PENDING', attempts: 0 } } }))
+      : await CreditNote.create(cnDoc);
+    if (device) reportDoc(CreditNote, cn._id).catch((e) => logger.warn('ZATCA report later', { error: e.message }));
     sale.creditNote = cn._id;
     await sale.save();
     logActivity(ctx.userId, ctx.user.role, 'business.credit_note', { sale: String(sale._id), total: sale.total });

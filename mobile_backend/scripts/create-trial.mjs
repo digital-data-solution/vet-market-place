@@ -46,7 +46,7 @@ await BusinessProfile.create({
   ...(saudi ? {
     country: 'Saudi Arabia', city: 'Riyadh', currency: 'SAR', currencySymbol: 'SR', tzOffsetMinutes: 180, locale: 'en',
     tax: { enabled: true, name: 'VAT', rate: 15, number: '310122393500003', inclusive: true },
-    zatca: { enabled: true, sellerNameAr: 'عيادة بيطرية تجريبية', city: 'Riyadh', district: 'Al Olaya', street: 'King Fahd Rd', buildingNo: '1234', postalCode: '12211' },
+    zatca: { enabled: true, sellerNameAr: 'عيادة بيطرية تجريبية', crNumber: '1010010000', city: 'Riyadh', district: 'Al Olaya', street: 'King Fahd Rd', buildingNo: '1234', postalCode: '12211' },
     footerNote: 'Sample data — replace the VAT number and names with your own in Settings.',
   } : {}),
 });

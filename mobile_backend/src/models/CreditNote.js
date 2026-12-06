@@ -17,7 +17,11 @@ const creditNoteSchema = new mongoose.Schema({
   total:    { type: Number, required: true, min: 0 },
   refunded: { type: Number, default: 0, min: 0 },   // money handed back (≤ what was paid)
   costTotal:{ type: Number, default: 0 },
-  zatca: { qr: String, issuedAt: Date },
+  zatca: {
+    qr: String, issuedAt: Date,
+    icv: Number, hash: String, xml: { type: String, select: false },
+    report: { status: { type: String, enum: ['PENDING', 'REPORTED', 'REJECTED', null], default: null }, at: Date, attempts: { type: Number, default: 0 }, warnings: [String], problems: [String], lastError: String },
+  },
   staffName: { type: String, default: 'Owner' },
 }, { timestamps: true });
 

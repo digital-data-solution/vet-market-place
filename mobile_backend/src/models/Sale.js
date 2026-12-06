@@ -89,6 +89,14 @@ const saleSchema = new mongoose.Schema(
     zatca: {
       qr:       { type: String, default: null },    // base64 TLV (phase 1)
       issuedAt: { type: Date, default: null },
+      // Phase 2: signed UBL XML reported to ZATCA
+      icv:  { type: Number, default: null },
+      hash: { type: String, default: null },
+      xml:  { type: String, default: null, select: false },
+      report: {
+        status: { type: String, enum: ['PENDING', 'REPORTED', 'REJECTED', null], default: null },
+        at: Date, attempts: { type: Number, default: 0 }, warnings: [String], problems: [String], lastError: String,
+      },
     },
     creditNote: { type: mongoose.Schema.Types.ObjectId, ref: 'CreditNote', default: null }, // set when reversed
   },
