@@ -65,7 +65,15 @@ export async function requireVet(req, res, { perm = null, ownerOnly = false } = 
   const ownerId = req.businessOwnerId || req.user?._id || req.user?.id;
   if (!ownerId) { res.status(401).json({ success: false, message: 'Not authorized.' }); return null; }
 
-  const professional = await resolveVet(ownerId);
+  let professional = await resolveVet(ownerId);
+  if (!professional) {
+    // Business Suite clinics (signed up at /business-suite, or trial clinics)
+    // have no vet-directory profile — they still get Practice Records.
+    const u = await User.findById(ownerId).select('role businessOnly email name').lean();
+    if (u?.role === 'vet' && (u.businessOnly || /@trial\.xpressvet\.invalid$/i.test(u.email || ''))) {
+      professional = { _id: null, userId: u._id, name: u.name || 'Clinic', role: 'vet', businessSuiteOnly: true };
+    }
+  }
   if (!professional) {
     res.status(403).json({ success: false, message: 'Practice Records is available to registered veterinarians only.' });
     return null;
@@ -149,6 +157,7 @@ export const getPracticeStatus = async (req, res) => {
 export const createPracticePayment = async (req, res) => {
   const ctx = await requireVet(req, res, { ownerOnly: true });
   if (!ctx) return;
+  if (!ctx.professional?._id) return res.status(400).json({ success: false, message: 'Practice Records is included in your Business Suite plan.' });
   const days = parseInt(req.body.days, 10);
   const pkg = PRACTICE_PACKAGES[days];
 
