@@ -29,7 +29,7 @@ import logger from '../lib/logger.js';
 import CreditNote from '../models/CreditNote.js';
 import { zatcaQr, nextInvoiceNo, newInvoiceUuid, zatcaReadiness } from '../lib/zatca.js';
 import { computeTotals } from '../lib/zatca/phase2.js';
-import { activeDevice, issueSigned, reportDoc } from '../lib/zatca/device.js';
+import { activeDevice, issueSigned, reportDoc, specForCreditNote } from '../lib/zatca/device.js';
 import { logActivity } from '../lib/activityLogger.js';
 import { signStaffToken } from '../lib/staffToken.js';
 import { supabaseAdmin } from '../lib/supabase.js';
@@ -917,12 +917,8 @@ export const createCreditNote = async (req, res) => {
     };
     // Phase 2 only for invoices that were themselves signed and reported.
     const device = zatcaOn && sale.zatca?.hash ? await activeDevice(ctx.userId) : null;
-    const PAY = { cash: 'cash', transfer: 'transfer', card: 'card', pos: 'card', credit: 'credit' };
     const cn = device
-      ? await issueSigned(device, profile, {
-        kind: 'credit', number: `CN-${cnDoc.invoiceNo}`, uuid: cnDoc.invoiceUuid, issuedAt, refNumber: String(sale.invoiceNo), reason,
-        lines: lines.map((l) => ({ name: l.name, quantity: l.quantity, unitPrice: l.unitPrice })), discount: sale.discount || 0, inclusive: !!sale.tax?.inclusive, paymentMethod: PAY[sale.paymentMethod] || 'cash',
-      }, (sg) => CreditNote.create({ ...cnDoc, zatca: { issuedAt, qr: sg.qr, icv: sg.icv, hash: sg.hash, xml: sg.xml, report: { status: 'PENDING', attempts: 0 } } }))
+      ? await issueSigned(device, profile, specForCreditNote({ ...cnDoc, zatca: { issuedAt } }, sale), (sg) => CreditNote.create({ ...cnDoc, zatca: { issuedAt, qr: sg.qr, icv: sg.icv, hash: sg.hash, xml: sg.xml, report: { status: 'PENDING', attempts: 0 } } }))
       : await CreditNote.create(cnDoc);
     if (device) reportDoc(CreditNote, cn._id).catch((e) => logger.warn('ZATCA report later', { error: e.message }));
     sale.creditNote = cn._id;

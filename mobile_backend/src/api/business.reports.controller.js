@@ -18,7 +18,7 @@ import Patient from '../models/Patient.js';
 import CreditNote from '../models/CreditNote.js';
 import QRCode from 'qrcode';
 import { isSaudiVat, zatcaReadiness } from '../lib/zatca.js';
-import { ZatcaDevice, onboard, phase2Missing, reportDoc } from '../lib/zatca/device.js';
+import { ZatcaDevice, onboard, phase2Missing, reportDoc, resubmitRejected } from '../lib/zatca/device.js';
 import logger from '../lib/logger.js';
 import { resolveEntitlements, MODULES } from '../config/entitlements.js';
 
@@ -532,11 +532,18 @@ export const connectZatca = async (req, res) => {
   } finally { connecting.delete(key); }
 };
 
-// POST /zatca/retry — report anything still pending now.
+// POST /zatca/retry — report anything still pending now; with
+// { resubmitRejected: true } (owner, after fixing settings) also re-sign and
+// resend documents ZATCA rejected.
 export const retryZatca = async (req, res) => {
   const ctx = await ctxFor(req, res);
   if (!ctx) return;
   try {
+    if (req.body?.resubmitRejected) {
+      if (ctx.staff) return res.status(403).json({ success: false, message: 'Only the owner can resend rejected invoices.' });
+      const profile = await BusinessProfile.findOne({ owner: ctx.ownerId }).select('tax zatca headerName').lean();
+      await resubmitRejected(ctx.ownerId, profile, { Sale, CreditNote });
+    }
     for (const M of [Sale, CreditNote]) {
       const due = await M.find({ owner: ctx.ownerId, 'zatca.report.status': 'PENDING' }).select('_id').sort({ createdAt: 1 }).limit(50).lean();
       for (const d of due) await reportDoc(M, d._id);

@@ -166,3 +166,38 @@ export async function retryPending(models) {
   }
 }
 export { dec as _dec, enc as _enc };
+
+// ── fixing rejected documents ────────────────────────────────────────────────
+const PAY = { cash: 'cash', transfer: 'transfer', card: 'card', pos: 'card', credit: 'credit' };
+export const specForSale = (s) => ({
+  kind: 'invoice', number: String(s.invoiceNo), uuid: s.invoiceUuid, issuedAt: s.zatca?.issuedAt || s.createdAt,
+  lines: [...(s.serviceItems || []).map((x) => ({ name: x.name, quantity: x.quantity, unitPrice: x.unitPrice })), ...(s.items || []).map((x) => ({ name: x.productName, quantity: x.quantity, unitPrice: x.unitPrice }))],
+  discount: s.discount || 0, inclusive: !!s.tax?.inclusive, paymentMethod: PAY[s.paymentMethod] || 'cash',
+});
+export const specForCreditNote = (cn, sale) => ({
+  kind: 'credit', number: `CN-${cn.invoiceNo}`, uuid: cn.invoiceUuid, issuedAt: cn.zatca?.issuedAt || cn.createdAt, refNumber: String(sale?.invoiceNo ?? cn.saleInvoiceNo), reason: cn.reason,
+  lines: (cn.lines || []).map((l) => ({ name: l.name, quantity: l.quantity, unitPrice: l.unitPrice })), discount: cn.discount || 0, inclusive: !!cn.tax?.inclusive, paymentMethod: PAY[sale?.paymentMethod] || 'cash',
+});
+
+/**
+ * Re-sign rejected documents with the business's current (corrected)
+ * details as the next links in the chain, keeping number, UUID and date,
+ * then report them again. Oldest first.
+ */
+export async function resubmitRejected(ownerId, profile, { Sale, CreditNote }) {
+  const device = await activeDevice(ownerId);
+  if (!device) return [];
+  const rows = [
+    ...(await Sale.find({ owner: ownerId, 'zatca.report.status': 'REJECTED' }).lean()).map((d) => ({ M: Sale, d })),
+    ...(await CreditNote.find({ owner: ownerId, 'zatca.report.status': 'REJECTED' }).lean()).map((d) => ({ M: CreditNote, d })),
+  ].sort((a, b) => (a.d.zatca?.icv || 0) - (b.d.zatca?.icv || 0)).slice(0, 50);
+  const out = [];
+  for (const { M, d } of rows) {
+    const spec = M === CreditNote ? specForCreditNote(d, await Sale.findById(d.sale).lean()) : specForSale(d);
+    await issueSigned(device, profile, spec, (sg) => M.updateOne({ _id: d._id }, { $set: {
+      'zatca.qr': sg.qr, 'zatca.icv': sg.icv, 'zatca.hash': sg.hash, 'zatca.xml': sg.xml, 'zatca.report': { status: 'PENDING', attempts: 0 },
+    } }));
+    out.push({ id: String(d._id), status: await reportDoc(M, d._id) });
+  }
+  return out;
+}
