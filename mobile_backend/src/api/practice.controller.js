@@ -391,7 +391,7 @@ export const getPatient = async (req, res) => {
     const clinic = p ? {
       name: business.headerName || p.businessName || p.name, vetName: p.name,
       address: business.addressLine || p.address, phone: business.phone || p.phone, email: business.email || p.email,
-      vcnNumber: p.vcnNumber, logoUrl: business.logoUrl || null,
+      vcnNumber: p.vcnNumber, logoUrl: business.logoUrl || null, signatureUrl: business.signatureUrl || null,
     } : null;
 
     res.json({ success: true, data: { ...patient, treatments, vaccinations, labResults, clinic } });

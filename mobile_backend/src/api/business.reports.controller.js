@@ -130,7 +130,7 @@ export const updateBusinessProfile = async (req, res) => {
   if (ctx.staff) return res.status(403).json({ success: false, message: 'Only the owner can edit receipt settings.' });
   try {
     const set = {};
-    for (const k of ['headerName', 'logoUrl', 'addressLine', 'phone', 'email', 'footerNote', 'receiptPrefix', 'currency', 'currencySymbol', 'locale', 'city', 'country', 'website', 'paymentDetails']) {
+    for (const k of ['headerName', 'logoUrl', 'signatureUrl', 'addressLine', 'phone', 'email', 'footerNote', 'receiptPrefix', 'currency', 'currencySymbol', 'locale', 'city', 'country', 'website', 'paymentDetails']) {
       if (req.body[k] !== undefined) set[k] = req.body[k];
     }
     if (req.body.tzOffsetMinutes !== undefined && !isNaN(Number(req.body.tzOffsetMinutes))) set.tzOffsetMinutes = Number(req.body.tzOffsetMinutes);
@@ -189,6 +189,7 @@ export async function businessIdentity(ownerId) {
     addressLine: profile?.addressLine || proAddress, phone: profile?.phone || pro?.phone || null,
     email: profile?.email || pro?.email || null, footerNote: profile?.footerNote || 'Thank you for your patronage!',
     paymentDetails: profile?.paymentDetails || null,
+    signatureUrl: profile?.signatureUrl || null,
     vetName: pro?.role === 'vet' ? pro.name || null : null, vcnNumber: pro?.role === 'vet' ? pro.vcnNumber || null : null,
     city: profile?.city || null, country: profile?.country || null, website: profile?.website || null,
     currency: profile?.currency || 'NGN', currencySymbol: profile?.currencySymbol || '₦', locale: profile?.locale || 'en',

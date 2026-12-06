@@ -13,6 +13,7 @@ const businessProfileSchema = new mongoose.Schema(
 
     headerName:  { type: String, trim: true, maxlength: 120, default: null }, // shop/clinic name on the receipt
     logoUrl:     { type: String, default: null },   // Cloudinary URL uploaded from the app
+    signatureUrl: { type: String, default: null },  // vet's signature image, printed on prescriptions/case summaries
     addressLine: { type: String, trim: true, maxlength: 200, default: null },
     phone:       { type: String, trim: true, maxlength: 40, default: null },
     email:       { type: String, trim: true, maxlength: 120, default: null },
