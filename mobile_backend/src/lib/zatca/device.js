@@ -139,9 +139,9 @@ export function issueSigned(device, profile, doc, persist) {
 
 /** Report one stored document (Sale or CreditNote). Updates its zatca.report fields. */
 export async function reportDoc(Model, id) {
-  const doc = await Model.findById(id).select('+zatca.xml owner invoiceUuid zatca');
+  const doc = await Model.findById(id).select('+zatca.xml');
   if (!doc?.zatca?.xml || doc.zatca.report?.status === 'REPORTED') return doc?.zatca?.report?.status;
-  const device = await ZatcaDevice.findOne({ owner: doc.owner }).select('+token +secretEnc env');
+  const device = await ZatcaDevice.findOne({ owner: doc.owner }).select('+token +secretEnc');
   if (!device?.token) return null;
   const r = await Z.api.report(device.env, { token: device.token, secret: dec(device.secretEnc) }, { xml: doc.zatca.xml, hash: doc.zatca.hash, uuid: doc.invoiceUuid });
   const v = r.data?.validationResults || {};
