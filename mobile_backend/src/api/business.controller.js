@@ -33,7 +33,7 @@ import { activeDevice, issueSigned, reportDoc, specForCreditNote } from '../lib/
 import { logActivity } from '../lib/activityLogger.js';
 import { signStaffToken } from '../lib/staffToken.js';
 import { supabaseAdmin } from '../lib/supabase.js';
-import { resolveTier, nextTier } from '../config/plans.js';
+import { resolveTier, nextTier, PLAN_TIERS, publicTiers, SELF_SERVE_TIERS } from '../config/plans.js';
 
 const PAYSTACK_BASE   = process.env.PAYSTACK_BASE       || 'https://api.paystack.co';
 const PAYSTACK_SECRET = process.env.PAYSTACK_SECRET_KEY || '';
@@ -160,7 +160,12 @@ async function depleteBatches(owner, productId, qty, policy) {
 
 function seatInfo(user) {
   const seatsPaid = user.businessAddon?.seatsPaid || 0;
-  return { includedSeats: BUSINESS_INCLUDED_SEATS, seatsPaid, perSeatPrice: BUSINESS_PER_SEAT_PRICE, totalSeats: BUSINESS_INCLUDED_SEATS + seatsPaid };
+  // Staff logins included come from the plan tier (Starter 3, Clinic 8, Hospital 25…),
+  // never fewer than the old flat allowance so earlier payers keep what they had.
+  const tier = resolveTier(user, isAddonActive(user));
+  const tierSeats = Number.isFinite(tier.maxSeats) ? tier.maxSeats : 100000;
+  const includedSeats = tier.key === 'free' ? Math.min(tierSeats, BUSINESS_INCLUDED_SEATS) : Math.max(tierSeats, BUSINESS_INCLUDED_SEATS);
+  return { includedSeats, seatsPaid, perSeatPrice: BUSINESS_PER_SEAT_PRICE, totalSeats: includedSeats + seatsPaid };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -175,9 +180,11 @@ export const getBusinessPricing = async (_req, res) => {
       includedSeats: BUSINESS_INCLUDED_SEATS,
       perSeatPrice: BUSINESS_PER_SEAT_PRICE,
       packages: Object.values(BUSINESS_PACKAGES),
+      tiers: publicTiers(),
       benefits: [
         `Free up to ${FREE_PRODUCT_LIMIT} products — track stock and record sales`,
-        'Clinic plan: up to 600 products & 8 staff logins',
+        `Plans grow with your clinic: Starter ₦${PLAN_TIERS.starter.priceNGN.toLocaleString()}/month, Clinic ₦${PLAN_TIERS.clinic.priceNGN.toLocaleString()}/month, Hospital ₦${PLAN_TIERS.hospital.priceNGN.toLocaleString()}/month`,
+        'Pay yearly and get about 3 months free',
         `Each staff login has their own username & password — every action tracked to them`,
         `Add more staff/vets any time at ₦${BUSINESS_PER_SEAT_PRICE.toLocaleString()} per seat / 30 days`,
         'Theft-proof audit trail — see who moved every unit, and when',
@@ -259,6 +266,30 @@ export const createBusinessPayment = async (req, res) => {
   const ctx = await requireOwner(req, res);
   if (!ctx) return;
   if (ctx.staff) return res.status(403).json({ success: false, message: 'Only the owner can purchase the Business Suite.' });
+  if (req.body.tier) {
+    const tierKey = String(req.body.tier);
+    const period = req.body.period === 'year' ? 'year' : 'month';
+    if (!SELF_SERVE_TIERS.includes(tierKey)) return res.status(400).json({ success: false, message: 'Choose Starter, Clinic or Hospital. For Enterprise, please contact us.' });
+    const t = PLAN_TIERS[tierKey];
+    const current = resolveTier(ctx.user, isAddonActive(ctx.user));
+    const currentPaid = ctx.user.plan?.tier && ctx.user.plan.activeUntil && new Date(ctx.user.plan.activeUntil) > new Date();
+    if (currentPaid && current.order > t.order) {
+      return res.status(400).json({ success: false, message: `You are on the ${current.label} plan until ${new Date(ctx.user.plan.activeUntil).toDateString()}. You can move to a smaller plan after it ends.` });
+    }
+    const amount = period === 'year' ? t.priceNGNYear : t.priceNGN;
+    const days = period === 'year' ? 365 : 30;
+    try {
+      const data = await initPaystack(ctx.user.email, amount,
+        { type: 'business_plan', userId: ctx.userId.toString(), tier: tierKey, days }, res);
+      if (!data) return;
+      logActivity(ctx.userId, ctx.user.role, 'business.plan_initiated', { tier: tierKey, days, amount }, req);
+      return res.status(201).json({ success: true, message: 'Payment initialized.',
+        data: { authorization_url: data.authorization_url, reference: data.reference, amount, days, tier: tierKey } });
+    } catch (error) {
+      logger.error('Create plan payment error', { error: error.message });
+      return res.status(500).json({ success: false, message: 'Failed to start payment.' });
+    }
+  }
   const days = parseInt(req.body.days, 10);
   const pkg = BUSINESS_PACKAGES[days];
   if (!pkg) return res.status(400).json({ success: false, message: 'Invalid package. Choose 30, 90 or 365 days.' });
@@ -322,6 +353,33 @@ export async function activateBusinessAddon(metadata, reference) {
   logger.info('Business addon activated', { userId, days: addonDays, activeUntil, reference });
   logActivity(userId, user.role, 'business.activated', { days: addonDays, activeUntil, reference });
   return { activeUntil, days: addonDays };
+}
+
+// Idempotent per reference — puts the clinic on a plan tier for 30 or 365 days.
+// Same tier: time is added on. Bigger tier: starts now (an upgrade). The add-on
+// date moves with it so every Business Suite feature stays unlocked.
+export async function activateBusinessPlan(metadata, reference) {
+  const { userId, tier } = metadata;
+  const days = parseInt(metadata.days, 10);
+  if (!userId || !PLAN_TIERS[tier] || !days) throw new Error('business_plan metadata incomplete');
+  const user = await User.findById(userId);
+  if (!user) throw new Error('Business plan target not found');
+  if (user.plan?.lastPaymentReference === reference) {
+    logger.info('Business plan already applied for reference — skipping', { userId, reference });
+    return { tier: user.plan.tier, activeUntil: user.plan.activeUntil };
+  }
+  const now = new Date();
+  const sameActive = user.plan?.tier === tier && user.plan.activeUntil && user.plan.activeUntil > now;
+  const base = sameActive ? user.plan.activeUntil : now;
+  const activeUntil = new Date(base.getTime() + days * 86400000);
+  const addonUntil = user.businessAddon?.activeUntil && user.businessAddon.activeUntil > activeUntil ? user.businessAddon.activeUntil : activeUntil;
+  await User.updateOne({ _id: user._id }, { $set: {
+    'plan.tier': tier, 'plan.activeUntil': activeUntil, 'plan.lastPaymentReference': reference,
+    'businessAddon.activeUntil': addonUntil, 'businessAddon.lastPaymentReference': reference,
+  } });
+  logger.info('Business plan activated', { userId, tier, days, activeUntil, reference });
+  logActivity(userId, user.role, 'business.plan', { tier, days, activeUntil, reference });
+  return { tier, activeUntil, days };
 }
 
 // Idempotent per reference — adds paid staff seats.

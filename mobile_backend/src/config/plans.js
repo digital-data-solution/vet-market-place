@@ -15,28 +15,30 @@ const INF = Number.POSITIVE_INFINITY;
 export const PLAN_TIERS = {
   free: {
     key: 'free', label: 'Free', order: 0,
-    maxPatients: 5, maxProducts: 15, maxSeats: 2,
-    priceNGN: 0, priceUSD: 0,
+    maxPatients: 10, maxProducts: 20, maxSeats: 1,
+    priceNGN: 0, priceNGNYear: 0, priceUSD: 0,
   },
+  // Nigeria prices approved by Sam 2026-12-06. Small clinics stay small and cheap;
+  // usage limits move bigger clinics up. Other countries are priced per deal.
   starter: {
-    key: 'starter', label: 'Starter', order: 1,
-    maxPatients: 50, maxProducts: 150, maxSeats: 3,
-    priceNGN: 5000, priceUSD: 49,
+    key: 'starter', label: 'Starter', order: 1, blurb: 'One-vet clinic',
+    maxPatients: 300, maxProducts: 300, maxSeats: 3,
+    priceNGN: 5000, priceNGNYear: 45000, priceUSD: 49,
   },
   clinic: {
-    key: 'clinic', label: 'Clinic', order: 2,
-    maxPatients: 300, maxProducts: 600, maxSeats: 8,
-    priceNGN: 15000, priceUSD: 149,
+    key: 'clinic', label: 'Clinic', order: 2, blurb: 'Busy clinic with staff',
+    maxPatients: 1500, maxProducts: 1000, maxSeats: 8,
+    priceNGN: 10000, priceNGNYear: 90000, priceUSD: 149,
   },
   hospital: {
-    key: 'hospital', label: 'Hospital', order: 3,
-    maxPatients: 3000, maxProducts: 5000, maxSeats: 40,
-    priceNGN: 60000, priceUSD: 499,
+    key: 'hospital', label: 'Hospital', order: 3, blurb: 'Big practice or hospital',
+    maxPatients: 5000, maxProducts: 5000, maxSeats: 25,
+    priceNGN: 25000, priceNGNYear: 225000, priceUSD: 499,
   },
   enterprise: {
     key: 'enterprise', label: 'Enterprise', order: 4,
     maxPatients: INF, maxProducts: INF, maxSeats: INF,
-    priceNGN: null, priceUSD: null, // custom / proposal
+    priceNGN: null, priceNGNYear: null, priceUSD: null, blurb: 'Chains and branches', // custom / proposal
   },
 };
 
@@ -76,7 +78,10 @@ export function publicTiers() {
       maxPatients: t.maxPatients === INF ? null : t.maxPatients,
       maxProducts: t.maxProducts === INF ? null : t.maxProducts,
       maxSeats: t.maxSeats === INF ? null : t.maxSeats,
-      priceNGN: t.priceNGN, priceUSD: t.priceUSD,
+      priceNGN: t.priceNGN, priceNGNYear: t.priceNGNYear ?? null, priceUSD: t.priceUSD, blurb: t.blurb || '',
     };
   });
 }
+
+/** Paid tiers a clinic can buy itself (Enterprise is by agreement). */
+export const SELF_SERVE_TIERS = ['starter', 'clinic', 'hospital'];

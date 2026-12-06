@@ -16,7 +16,8 @@ import { activateFeatured }    from './featured.controller.js';
 import { activateListingFeatured } from './market.controller.js';
 import { activateWalletFund, handleTransferEvent } from './wallet.controller.js';
 import { activatePracticeAddon } from './practice.controller.js';
-import { activateBusinessAddon, activateBusinessSeats } from './business.controller.js';
+import { activateBusinessAddon, activateBusinessSeats, activateBusinessPlan } from './business.controller.js';
+const PLAN_LABELS = { starter: 'Starter', clinic: 'Clinic', hospital: 'Hospital' };
 import { activateJobBoost } from './jobBoard.controller.js';
 
 const PAYSTACK_BASE        = process.env.PAYSTACK_BASE        || 'https://api.paystack.co';
@@ -323,6 +324,10 @@ export const handlePaystackWebhook = async (req, res) => {
         console.log('▶ Activating Business Suite addon for userId:', metadata.userId);
         await activateBusinessAddon(metadata, event.data.reference);
         console.log('✅ Business Suite addon activated');
+      } else if (metadata.type === 'business_plan') {
+        console.log('▶ Activating Business Suite plan for userId:', metadata.userId, metadata.tier);
+        await activateBusinessPlan(metadata, event.data.reference);
+        console.log('✅ Business Suite plan activated');
       } else if (metadata.type === 'business_seats') {
         console.log('▶ Adding Business Suite staff seats for userId:', metadata.userId);
         await activateBusinessSeats(metadata, event.data.reference);
@@ -1071,6 +1076,9 @@ export const verifyPayment = async (req, res) => {
     } else if (metadata.type === 'business_addon') {
       result = await activateBusinessAddon(metadata, reference);
       return res.json({ success: true, message: 'Payment verified and Business Suite unlocked!', data: result });
+    } else if (metadata.type === 'business_plan') {
+      result = await activateBusinessPlan(metadata, reference);
+      return res.json({ success: true, message: `Payment verified. You are now on the ${PLAN_LABELS[metadata.tier] || metadata.tier} plan!`, data: result });
     } else if (metadata.type === 'business_seats') {
       result = await activateBusinessSeats(metadata, reference);
       return res.json({ success: true, message: 'Payment verified and staff seats added!', data: result });
