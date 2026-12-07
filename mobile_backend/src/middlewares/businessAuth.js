@@ -25,7 +25,7 @@ export default async function businessAuth(req, res, next) {
     const staffClaim = verifyStaffToken(token);
     if (staffClaim) {
       const staff = await StaffMember.findOne({ _id: staffClaim.staffId, owner: staffClaim.ownerId, isActive: true })
-        .select('name role permissions owner trialAsOwner trialExpiresAt');
+        .select('name role permissions owner trialAsOwner trialExpiresAt lastActiveAt');
       if (!staff) return res.status(401).json({ success: false, message: 'Your access has been revoked. Please contact the owner.' });
       if (staff.trialAsOwner) {
         // Trial link: full owner powers on its own demo business, until expiry.
@@ -35,6 +35,10 @@ export default async function businessAuth(req, res, next) {
         const owner = await User.findById(staff.owner);
         if (!owner) return res.status(401).json({ success: false, message: 'Trial not found.' });
         req.user = owner; req.businessOwnerId = String(owner._id); req.staffActor = null; req.isTrial = true;
+        // Usage tracking: at most one write every 5 minutes per trial.
+        if (!staff.lastActiveAt || Date.now() - staff.lastActiveAt.getTime() > 5 * 60000) {
+          StaffMember.updateOne({ _id: staff._id }, { $set: { lastActiveAt: new Date() }, $addToSet: { trialActiveDays: new Date().toISOString().slice(0, 10) } }).catch(() => {});
+        }
         return next();
       }
       req.businessOwnerId = String(staff.owner);

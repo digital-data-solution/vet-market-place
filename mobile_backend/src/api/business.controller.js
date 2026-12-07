@@ -1306,18 +1306,22 @@ export const startTrial = async (req, res) => {
   const code = String(req.body?.code || '').trim();
   if (!/^[A-Za-z0-9]{8,40}$/.test(code)) return res.status(400).json({ success: false, message: 'This trial link is not valid.' });
   try {
-    const staff = await StaffMember.findOne({ trialCode: code, isActive: true, trialAsOwner: true }).select('name role permissions owner trialExpiresAt');
+    const staff = await StaffMember.findOne({ trialCode: code, isActive: true, trialAsOwner: true }).select('name role permissions owner trialExpiresAt trialFirstOpenedAt');
     if (!staff) return res.status(404).json({ success: false, message: 'This trial link is not valid.' });
     if (!staff.trialExpiresAt || staff.trialExpiresAt < new Date()) {
       return res.status(410).json({ success: false, code: 'TRIAL_ENDED', message: 'This free trial has ended. Please contact Xpress Vet to continue.' });
     }
     const profile = await BusinessProfile.findOne({ owner: staff.owner }).select('headerName');
     const token = signStaffToken({ staffId: staff._id, ownerId: staff.owner });
-    staff.lastActiveAt = new Date();
-    await staff.save();
+    // Usage tracking: count every opening of the trial link.
+    const now = new Date();
+    await StaffMember.updateOne({ _id: staff._id }, {
+      $set: { lastActiveAt: now, ...(staff.trialFirstOpenedAt ? {} : { trialFirstOpenedAt: now }) },
+      $inc: { trialOpens: 1 }, $addToSet: { trialActiveDays: now.toISOString().slice(0, 10) },
+    });
     res.json({ success: true, data: { token, staff: {
       id: String(staff._id), name: staff.name, role: 'owner', permissions: { sell: true, viewReports: true, manageInventory: true, adjustStock: true, manageStaff: true, dispense: true },
-      ownerId: String(staff.owner), businessName: profile?.headerName || 'Trial', trial: true, trialExpiresAt: staff.trialExpiresAt,
+      ownerId: String(staff.owner), businessName: profile?.headerName || 'My clinic', trial: true, trialExpiresAt: staff.trialExpiresAt,
     } } });
   } catch (error) {
     logger.error('Start trial error', { error: error.message });

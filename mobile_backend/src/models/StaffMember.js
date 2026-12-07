@@ -57,6 +57,11 @@ const staffSchema = new mongoose.Schema(
     trialCode:      { type: String, unique: true, sparse: true, select: false },
     trialExpiresAt: { type: Date, default: null },
     trialAsOwner:   { type: Boolean, default: false },
+    // Trial usage tracking (so the team can see who is really trying it).
+    trialOpens:         { type: Number, default: 0 },     // times the trial link was opened
+    trialFirstOpenedAt: { type: Date, default: null },
+    trialActiveDays:    { type: [String], default: [] },  // 'YYYY-MM-DD' (UTC) days with any activity
+    trialLabel:         { type: String, default: null },  // who it was made for, e.g. "Dr Mamoun, Riyadh" (internal)
 
     isActive:     { type: Boolean, default: true },
     lastActiveAt: { type: Date, default: null },
