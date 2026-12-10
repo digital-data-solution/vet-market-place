@@ -3,6 +3,7 @@
 //   node scripts/create-trial.mjs --country NG --for "Dr Esther Ojo, Lagos" [--name "Clinic name"] [--days 30]
 //   node scripts/create-trial.mjs --extend <code> --days 30     extend one
 //   node scripts/create-trial.mjs --reset <code> --country SA   wipe one back to empty
+//   node scripts/create-trial.mjs --login <code> --username dr.x --out file   add a username+password
 //   node scripts/create-trial.mjs --report                      who opened / used their trial
 //
 // Every trial is a separate throwaway account (never a real user's) and starts
@@ -44,6 +45,27 @@ if (flag('report')) {
     console.log(`  opened ${u.opens}× · first ${d(u.firstOpenedAt)} · last active ${d(u.lastActiveAt)} · active on ${u.activeDays} day(s)`);
     console.log(`  added: ${u.products} products, ${u.sales} sales, ${u.clients} clients, ${u.patients} patients, ${u.visits} visits, ${u.staffAdded} staff`);
   }
+  process.exit(0);
+}
+
+const login = arg('login');
+if (login) {
+  // Give a trial owner a username + password too (same space as the link).
+  const s = await StaffMember.findOne({ trialCode: login, trialAsOwner: true });
+  if (!s) { console.log('No trial with that code'); process.exit(1); }
+  const username = String(arg('username', '')).toLowerCase().trim();
+  if (!/^[a-z0-9._-]{3,40}$/.test(username)) { console.log('Give --username (3-40 letters/numbers)'); process.exit(1); }
+  const taken = await StaffMember.findOne({ username, _id: { $ne: s._id } });
+  if (taken) { console.log('That username is taken'); process.exit(1); }
+  const password = arg('password') || (crypto.randomBytes(6).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 6) + '-' + crypto.randomInt(1000, 9999));
+  s.username = username; s.passwordHash = await StaffMember.hashPassword(password); await s.save();
+  const out = arg('out');
+  const text = `Sign in: ${SITE}/staff-login
+Username: ${username}
+Password: ${password}
+`;
+  if (out) { (await import('fs')).writeFileSync(out, text); console.log(`Login set for ${username}; details written to ${out}`); }
+  else console.log(text);
   process.exit(0);
 }
 

@@ -47,6 +47,7 @@ import {
   listAppointments, createAppointment, updateAppointment, deleteAppointment, listReminders, markReminder,
 } from '../api/practice.schedule.controller.js';
 import businessAuth from '../middlewares/businessAuth.js';
+import { sharePatient, unsharePatient } from '../api/petRecord.controller.js';
 
 const router = express.Router();
 
@@ -70,6 +71,8 @@ router.post('/patients',      createPatient);
 router.get('/patients/:id',   getPatient);
 router.put('/patients/:id',    updatePatient);
 router.delete('/patients/:id', deletePatient);
+router.post('/patients/:id/share',   sharePatient);
+router.delete('/patients/:id/share', unsharePatient);
 
 router.post('/patients/:patientId/treatments', createTreatment);
 router.put('/treatments/:id',    updateTreatment);

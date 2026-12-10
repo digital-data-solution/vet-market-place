@@ -541,6 +541,7 @@ export const createLabResult = async (req, res) => {
     });
     res.status(201).json({ success: true, data: record });
   } catch (error) {
+    if (error?.name === 'ValidationError') return res.status(400).json({ success: false, message: 'Please check the lab result details (status must be pending, normal, abnormal or inconclusive).' });
     logger.error('Create lab result error', { error: error.message });
     res.status(500).json({ success: false, message: 'Failed to save lab result.' });
   }

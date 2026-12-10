@@ -1229,9 +1229,26 @@ export const staffLogin = async (req, res) => {
   if (!username || !password) return res.status(400).json({ success: false, message: 'Enter your username and password.' });
   try {
     const staff = await StaffMember.findOne({ username: String(username).toLowerCase().trim(), isActive: true })
-      .select('+passwordHash name role permissions owner');
+      .select('+passwordHash name role permissions owner trialAsOwner trialExpiresAt trialFirstOpenedAt');
     if (!staff || !(await staff.comparePassword(password))) {
       return res.status(401).json({ success: false, message: 'Incorrect username or password.' });
+    }
+    // A trial owner can also sign in with a username + password (same space as the trial link).
+    if (staff.trialAsOwner) {
+      if (!staff.trialExpiresAt || staff.trialExpiresAt < new Date()) {
+        return res.status(410).json({ success: false, code: 'TRIAL_ENDED', message: 'This free trial has ended. Please contact Xpress Vet to continue.' });
+      }
+      const tprofile = await BusinessProfile.findOne({ owner: staff.owner }).select('headerName');
+      const now = new Date();
+      await StaffMember.updateOne({ _id: staff._id }, {
+        $set: { lastActiveAt: now, ...(staff.trialFirstOpenedAt ? {} : { trialFirstOpenedAt: now }) },
+        $inc: { trialOpens: 1 }, $addToSet: { trialActiveDays: now.toISOString().slice(0, 10) },
+      });
+      return res.json({ success: true, data: { token: signStaffToken({ staffId: staff._id, ownerId: staff.owner }), staff: {
+        id: String(staff._id), name: staff.name, role: staff.role,
+        permissions: staff.permissions?.toObject?.() || staff.permissions || {},
+        ownerId: String(staff.owner), businessName: tprofile?.headerName || 'My clinic', trial: true, trialExpiresAt: staff.trialExpiresAt,
+      } } });
     }
     const owner = await User.findById(staff.owner).select('name businessAddon role');
     if (!owner || !isAddonActive(owner)) {

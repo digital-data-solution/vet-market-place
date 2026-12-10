@@ -32,6 +32,12 @@ const patientSchema = new mongoose.Schema({
 
   // Soft-delete flag so a vet can archive a patient without losing history,
   // and so archived patients don't count against the free-tier limit.
+  // Owner follow-up link (xpressvetmarketplace.com/pet/<token>): read-only, revocable.
+  shareToken:   { type: String, unique: true, sparse: true, select: false },
+  shareEnabled: { type: Boolean, default: false },
+  sharedAt:     { type: Date, default: null },
+  shareViews:   { type: Number, default: 0 },
+  shareLastViewedAt: { type: Date, default: null },
   isActive: { type: Boolean, default: true, index: true },
 }, { timestamps: true });
 
