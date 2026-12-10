@@ -50,6 +50,7 @@ import businessAuth from '../middlewares/businessAuth.js';
 import { sharePatient, unsharePatient } from '../api/petRecord.controller.js';
 import { getFlowBoard, checkIn, setFlowStage, requestLabs, labQueue, labAlerts, markLabsSeen } from '../api/practice.flow.controller.js';
 import { addProblem, updateProblem, deleteProblem, issueCertificate } from '../api/practice.records.controller.js';
+import { listDocuments, createEstimate, updateEstimate, setEstimateStatus, createConsent } from '../api/practice.docs.controller.js';
 
 const router = express.Router();
 
@@ -89,6 +90,13 @@ router.post('/patients/:patientId/lab-requests', requestLabs); // doctor orders 
 router.post('/patients/:patientId/lab-seen', markLabsSeen);    // doctor opened results
 router.get('/lab-queue', labQueue);                            // lab: tests waiting
 router.get('/lab-alerts', labAlerts);                          // doctor: results ready
+
+// Estimates + consent forms
+router.get('/patients/:id/documents', listDocuments);
+router.post('/patients/:id/estimates', createEstimate);
+router.put('/estimates/:id', updateEstimate);
+router.post('/estimates/:id/status', setEstimateStatus);
+router.post('/patients/:id/consents', createConsent);
 
 // Problem list + certificates
 router.post('/patients/:id/problems', addProblem);
