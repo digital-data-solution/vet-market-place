@@ -9,6 +9,7 @@ const surgerySchema = new mongoose.Schema({
   client:  { type: mongoose.Schema.Types.ObjectId, ref: 'Client',  required: true, index: true },
   patient: { type: mongoose.Schema.Types.ObjectId, ref: 'Patient', required: true, index: true },
 
+  category:     { type: String, trim: true, maxlength: 60, default: null }, // e.g. "Soft tissue", "Orthopaedic", "Dental", "Sterilisation"
   procedure:    { type: String, required: true, trim: true, maxlength: 200 }, // e.g. "Spay (OVH)"
   date:         { type: Date, default: Date.now, index: true },
   surgeon:      { type: String, trim: true, maxlength: 120 },

@@ -160,6 +160,7 @@ export const createSurgery = async (req, res) => {
     if (!req.body.procedure) return res.status(400).json({ success: false, message: 'Procedure is required.' });
     const rec = await SurgeryRecord.create({
       vet: ctx.userId, patient: patient._id, client: patient.client,
+      category: req.body.category ? String(req.body.category).slice(0, 60) : null,
       procedure: req.body.procedure,
       date: req.body.date ? new Date(req.body.date) : new Date(),
       surgeon: req.body.surgeon || ctx.actorName,
@@ -184,7 +185,7 @@ export const updateSurgery = async (req, res) => {
   if (!ctx) return;
   try {
     const set = {};
-    for (const k of ['procedure', 'surgeon', 'anaesthesia', 'findings', 'outcome', 'notes']) if (req.body[k] !== undefined) set[k] = req.body[k];
+    for (const k of ['category', 'procedure', 'surgeon', 'anaesthesia', 'findings', 'outcome', 'notes']) if (req.body[k] !== undefined) set[k] = req.body[k];
     if (req.body.date !== undefined) set.date = new Date(req.body.date);
     if (req.body.durationMins !== undefined) set.durationMins = Number(req.body.durationMins);
     if (req.body.followUpDate !== undefined) set.followUpDate = req.body.followUpDate ? new Date(req.body.followUpDate) : null;
