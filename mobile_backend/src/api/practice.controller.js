@@ -536,6 +536,7 @@ export const createLabResult = async (req, res) => {
     const record = await LabResult.create({
       vet: ctx.userId, patient: patient._id, client: patient.client,
       ...pick(req.body, LAB_FIELDS),
+      ...(req.body.attachmentUrl && !/^https:\/\//i.test(String(req.body.attachmentUrl)) ? { attachmentUrl: undefined } : {}),
       createdByName: ctx.actorName,
       // Auto-fill the uploader from the logged-in person if not typed in.
       technicianName: (req.body.technicianName && req.body.technicianName.trim()) || ctx.actorName,
@@ -553,6 +554,7 @@ export const updateLabResult = async (req, res) => {
   if (!ctx) return;
   try {
     const set = pick(req.body, LAB_FIELDS);
+    if (set.attachmentUrl && !/^https:\/\//i.test(String(set.attachmentUrl))) delete set.attachmentUrl;
     const before = await LabResult.findOne({ _id: req.params.id, vet: ctx.userId }).select('status requestedAt resultAt patient').lean();
     if (!before) return res.status(404).json({ success: false, message: 'Lab result not found.' });
     // A requested test just got its result: alert the doctor (resultAt, unseen).

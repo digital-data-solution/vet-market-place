@@ -28,6 +28,7 @@ import adminGrantsRoutes       from './routes/admin.grants.routes.js';
 import emailRoutes             from './routes/email.routes.js';
 import practiceRoutes          from './routes/practice.routes.js';
 import { publicPetRecord }     from './api/petRecord.controller.js';
+import { requestBooking }      from './api/practice.booking.controller.js';
 import businessRoutes          from './routes/business.routes.js';
 import businessReportsRoutes   from './routes/business.reports.routes.js';
 import reviewRoutes           from './routes/review.routes.js';
@@ -671,6 +672,7 @@ app.use('/api/admin/wallet',        adminWalletRoutes);
 app.use('/api/admin/grants',        adminGrantsRoutes);
 app.use('/api/email',               emailRoutes);
 app.get('/api/v1/pet-record/:token', publicVetLimiter, publicPetRecord); // public, owner follow-up link
+app.post('/api/v1/pet-record/:token/booking-request', publicVetLimiter, requestBooking); // public, owner asks for a visit
 app.use('/api/v1/practice',         practiceRoutes);
 app.use('/api/v1/business/reports', businessReportsRoutes);
 app.use('/api/v1/business',         businessRoutes);

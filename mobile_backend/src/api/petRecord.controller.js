@@ -9,6 +9,8 @@ import VaccinationRecord from '../models/VaccinationRecord.js';
 import LabResult from '../models/LabResult.js';
 import Appointment from '../models/Appointment.js';
 import SurgeryRecord from '../models/SurgeryRecord.js';
+import Sale from '../models/Sale.js';
+import BookingRequest from '../models/BookingRequest.js';
 import { requireVet } from './practice.controller.js';
 import { businessIdentity } from './business.reports.controller.js';
 import logger from '../lib/logger.js';
@@ -60,7 +62,7 @@ export const unsharePatient = async (req, res) => {
 };
 
 // Only what an owner needs; internal notes, differentials and staff names stay private.
-export function ownerView({ patient, clinic, treatments, vaccinations, labResults, appointments, surgeries, now = new Date() }) {
+export function ownerView({ patient, clinic, treatments, vaccinations, labResults, appointments, surgeries, unpaid = [], requests = [], now = new Date() }) {
   const d = (x) => (x ? new Date(x).toISOString() : null);
   return {
     pet: {
@@ -83,10 +85,13 @@ export function ownerView({ patient, clinic, treatments, vaccinations, labResult
       .map((v) => ({ name: v.vaccineName, kind: v.kind || 'vaccination', dueDate: d(v.nextDueDate), overdue: new Date(v.nextDueDate) < now }))
       .sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate)),
     labResults: labResults.filter((l) => l.results || l.attachmentUrl).map((l) => ({
-      testName: l.testName, date: d(l.performedAt || l.createdAt), results: l.results || null, referenceRange: l.referenceRange || null, attachmentUrl: l.attachmentUrl || null,
+      testName: l.testName, date: d(l.performedAt || l.createdAt), results: l.results || null, referenceRange: l.referenceRange || null, attachmentUrl: /^https:\/\//i.test(l.attachmentUrl || '') ? l.attachmentUrl : null,
     })),
     surgeries: surgeries.map((s) => ({ date: d(s.date), category: s.category || null, procedure: s.procedure, followUpDate: d(s.followUpDate) })),
     appointments: appointments.map((a) => ({ start: d(a.start), reason: a.reason || null, type: a.type || null })),
+    bills: unpaid.map((x) => ({ date: d(x.createdAt), total: x.total || 0, paid: x.amountPaid || 0, balance: Math.round(((x.total || 0) - (x.amountPaid || 0)) * 100) / 100 })),
+    balance: Math.round(unpaid.reduce((t, x) => t + ((x.total || 0) - (x.amountPaid || 0)), 0) * 100) / 100,
+    bookingRequests: requests.map((r) => ({ status: r.status, preferredDate: d(r.preferredDate), timeOfDay: r.timeOfDay, reason: r.reason, confirmedStart: d(r.confirmedStart), reply: r.reply || null, at: d(r.createdAt) })),
   };
 }
 
@@ -107,12 +112,20 @@ export const publicPetRecord = async (req, res) => {
       SurgeryRecord.find({ patient: patient._id, vet }).sort({ date: -1 }).limit(30).lean(),
       businessIdentity(vet).catch(() => ({ business: {} })),
     ]);
+    // Unpaid bills for this pet or its owner, and the owner's booking requests.
+    const billOr = [{ patient: patient._id }]; if (patient.client) billOr.push({ client: patient.client });
+    const [unpaid, requests] = await Promise.all([
+      Sale.find({ owner: vet, creditNote: null, $or: billOr, $expr: { $gt: ['$total', '$amountPaid'] } })
+        .select('createdAt total amountPaid').sort({ createdAt: -1 }).limit(20).lean().catch(() => []),
+      BookingRequest.find({ patient: patient._id, createdAt: { $gte: new Date(now.getTime() - 60 * 86400000) } })
+        .sort({ createdAt: -1 }).limit(5).lean().catch(() => []),
+    ]);
     const b = ident?.business || {};
-    const clinic = { name: b.headerName || 'Your clinic', phone: b.phone || null, address: b.addressLine || null, logoUrl: b.logoUrl || null };
+    const clinic = { name: b.headerName || 'Your clinic', phone: b.phone || null, address: b.addressLine || null, logoUrl: b.logoUrl || null, paymentDetails: b.paymentDetails || null, currencySymbol: b.currencySymbol || '₦' };
     Patient.updateOne({ _id: patient._id }, { $inc: { shareViews: 1 }, $set: { shareLastViewedAt: now } }).catch(() => {});
     res.set('Cache-Control', 'no-store');
     res.set('X-Robots-Tag', 'noindex');
-    res.json({ success: true, data: ownerView({ patient, clinic, treatments, vaccinations, labResults, appointments, surgeries, now }) });
+    res.json({ success: true, data: ownerView({ patient, clinic, treatments, vaccinations, labResults, appointments, surgeries, unpaid, requests, now }) });
   } catch (error) {
     logger.error('publicPetRecord error', { error: error.message });
     res.status(500).json({ success: false, message: 'Could not load this record. Please try again.' });
