@@ -377,7 +377,7 @@ export const getPatient = async (req, res) => {
   const ctx = await requireVet(req, res);
   if (!ctx) return;
   try {
-    const patient = await Patient.findOne({ _id: req.params.id, vet: ctx.userId }).populate('client', 'name phone email').lean();
+    const patient = await Patient.findOne({ _id: req.params.id, vet: ctx.userId }).populate('client', 'name phone email address').lean();
     if (!patient) return res.status(404).json({ success: false, message: 'Patient not found.' });
 
     const [treatments, vaccinations, labResults] = await Promise.all([

@@ -26,6 +26,32 @@ const patientSchema = new mongoose.Schema({
   diet: { type: String, trim: true, maxlength: 300 },
   notes: { type: String, trim: true, maxlength: 1000 },
 
+  // Problem list: the patient's ongoing and past conditions, so every visit
+  // starts from the full picture (e.g. "Chronic otitis externa · since Mar 2026").
+  problems: [{
+    title:    { type: String, required: true, trim: true, maxlength: 200 },
+    status:   { type: String, enum: ['active', 'chronic', 'resolved'], default: 'active' },
+    since:    { type: Date, default: Date.now },
+    resolvedAt: { type: Date, default: null },
+    notes:    { type: String, trim: true, maxlength: 500 },
+    addedByName: { type: String, trim: true, maxlength: 120 },
+  }],
+  // Vaccination / health certificates issued, kept so they can be reprinted
+  // with the same number.
+  certificates: [{
+    kind:      { type: String, enum: ['vaccination', 'health'], required: true },
+    number:    { type: String, required: true, trim: true, maxlength: 40 },
+    issuedAt:  { type: Date, default: Date.now },
+    issuedByName: { type: String, trim: true, maxlength: 120 },
+    purpose:   { type: String, trim: true, maxlength: 60 },   // travel, sale, show, transport, boarding
+    destination: { type: String, trim: true, maxlength: 200 },
+    travelDate:  { type: Date },
+    transport:   { type: String, trim: true, maxlength: 100 },
+    validDays:   { type: Number, min: 1, max: 365 },
+    findings:    { type: String, trim: true, maxlength: 1000 },
+    notes:       { type: String, trim: true, maxlength: 1000 },
+  }],
+
   // Who registered this record (owner or a staff member) — hospital-flow
   // attribution so it's clear which team member handled each step.
   createdByName: { type: String, trim: true, maxlength: 120, default: null },
