@@ -23,8 +23,18 @@ const labResultSchema = new mongoose.Schema({
   notes:          { type: String, trim: true, maxlength: 1000 },
 
   createdByName: { type: String, trim: true, maxlength: 120, default: null }, // who logged it in (auto from login)
+
+  // Lab request flow: the doctor orders a test (status 'pending' + requestedAt),
+  // it waits in the lab queue, the lab enters the result (resultAt), and the
+  // doctor sees an alert until they open it (seenAt).
+  requestedAt:     { type: Date, default: null, index: true },
+  requestedByName: { type: String, trim: true, maxlength: 120, default: null },
+  urgent:          { type: Boolean, default: false },
+  resultAt:        { type: Date, default: null },
+  seenAt:          { type: Date, default: null },
 }, { timestamps: true });
 
 labResultSchema.index({ vet: 1, patient: 1, performedAt: -1 });
+labResultSchema.index({ vet: 1, status: 1, requestedAt: 1 });
 
 export default mongoose.model('LabResult', labResultSchema);

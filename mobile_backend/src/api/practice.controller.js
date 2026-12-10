@@ -15,6 +15,7 @@ import Client from '../models/Client.js';
 import Patient from '../models/Patient.js';
 import TreatmentRecord from '../models/TreatmentRecord.js';
 import VaccinationRecord from '../models/VaccinationRecord.js';
+import Appointment from '../models/Appointment.js';
 import LabResult from '../models/LabResult.js';
 import User from '../models/User.js';
 import logger from '../lib/logger.js';
@@ -551,14 +552,32 @@ export const updateLabResult = async (req, res) => {
   const ctx = await requireVet(req, res, { perm: 'lab' });
   if (!ctx) return;
   try {
+    const set = pick(req.body, LAB_FIELDS);
+    const before = await LabResult.findOne({ _id: req.params.id, vet: ctx.userId }).select('status requestedAt resultAt patient').lean();
+    if (!before) return res.status(404).json({ success: false, message: 'Lab result not found.' });
+    // A requested test just got its result: alert the doctor (resultAt, unseen).
+    const gotResult = set.status && set.status !== 'pending' && before.status === 'pending';
+    if (gotResult) { set.resultAt = new Date(); set.seenAt = null; if (!set.technicianName) set.technicianName = ctx.actorName; }
     const record = await LabResult.findOneAndUpdate(
       { _id: req.params.id, vet: ctx.userId },
-      { $set: pick(req.body, LAB_FIELDS) },
-      { new: true },
+      { $set: set },
+      { new: true, runValidators: true },
     );
     if (!record) return res.status(404).json({ success: false, message: 'Lab result not found.' });
+    // All requested tests for this animal done → its board card goes back to the doctor.
+    if (gotResult && before.requestedAt) {
+      const left = await LabResult.countDocuments({ vet: ctx.userId, patient: before.patient, status: 'pending', requestedAt: { $ne: null } });
+      if (!left) {
+        const now = new Date();
+        await Appointment.updateOne(
+          { vet: ctx.userId, patient: before.patient, flowStage: 'at_lab' },
+          { $set: { flowStage: 'in_consult', stageAt: now }, $push: { flowLog: { stage: 'in_consult', at: now, by: `${ctx.actorName} (lab results ready)` } } },
+        );
+      }
+    }
     res.json({ success: true, data: record });
   } catch (error) {
+    if (error?.name === 'ValidationError') return res.status(400).json({ success: false, message: 'Please check the lab result details (status must be pending, normal, abnormal or inconclusive).' });
     logger.error('Update lab result error', { error: error.message });
     res.status(500).json({ success: false, message: 'Failed to update lab result.' });
   }

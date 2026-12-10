@@ -24,8 +24,19 @@ const appointmentSchema = new mongoose.Schema({
   walkIn: { type: Boolean, default: false },
   notes:  { type: String, trim: true, maxlength: 1000 },
   createdByName: { type: String, trim: true, maxlength: 120, default: null },
+
+  // Patient flow board (today's clinic floor). Null until the animal is
+  // checked in; then it moves waiting → in_consult → at_lab → in_ward →
+  // ready_to_pay → done. stageAt drives the "waiting 25 min" timer.
+  flowStage:   { type: String, enum: ['waiting', 'in_consult', 'at_lab', 'in_ward', 'ready_to_pay', 'done'], default: null, index: true },
+  priority:    { type: String, enum: ['normal', 'urgent'], default: 'normal' },
+  checkedInAt: { type: Date, default: null },
+  stageAt:     { type: Date, default: null },
+  seenByName:  { type: String, trim: true, maxlength: 120, default: null }, // doctor who took the case
+  flowLog: { type: [{ _id: false, stage: String, at: Date, by: String }], default: undefined },
 }, { timestamps: true });
 
 appointmentSchema.index({ vet: 1, start: 1 });
+appointmentSchema.index({ vet: 1, flowStage: 1, stageAt: -1 });
 
 export default mongoose.model('Appointment', appointmentSchema);

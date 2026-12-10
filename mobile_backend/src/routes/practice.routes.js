@@ -48,6 +48,7 @@ import {
 } from '../api/practice.schedule.controller.js';
 import businessAuth from '../middlewares/businessAuth.js';
 import { sharePatient, unsharePatient } from '../api/petRecord.controller.js';
+import { getFlowBoard, checkIn, setFlowStage, requestLabs, labQueue, labAlerts, markLabsSeen } from '../api/practice.flow.controller.js';
 
 const router = express.Router();
 
@@ -83,6 +84,15 @@ router.put('/vaccinations/:id',    updateVaccination);
 router.delete('/vaccinations/:id', deleteVaccination);
 
 router.post('/patients/:patientId/lab', createLabResult);
+router.post('/patients/:patientId/lab-requests', requestLabs); // doctor orders tests
+router.post('/patients/:patientId/lab-seen', markLabsSeen);    // doctor opened results
+router.get('/lab-queue', labQueue);                            // lab: tests waiting
+router.get('/lab-alerts', labAlerts);                          // doctor: results ready
+
+// Patient flow board
+router.get('/flow', getFlowBoard);
+router.post('/flow/check-in', checkIn);
+router.post('/flow/:id/stage', setFlowStage);
 router.put('/lab/:id',    updateLabResult);
 router.delete('/lab/:id', deleteLabResult);
 
