@@ -133,6 +133,7 @@ export const updateBusinessProfile = async (req, res) => {
     for (const k of ['headerName', 'logoUrl', 'signatureUrl', 'addressLine', 'phone', 'email', 'footerNote', 'receiptPrefix', 'currency', 'currencySymbol', 'locale', 'city', 'country', 'website', 'paymentDetails']) {
       if (req.body[k] !== undefined) set[k] = req.body[k];
     }
+    if (req.body.paperSize !== undefined) set.paperSize = ['a4', '80mm', '58mm'].includes(req.body.paperSize) ? req.body.paperSize : 'a4';
     if (req.body.tzOffsetMinutes !== undefined && !isNaN(Number(req.body.tzOffsetMinutes))) set.tzOffsetMinutes = Number(req.body.tzOffsetMinutes);
     if (req.body.zatca && typeof req.body.zatca === 'object') {
       const z = req.body.zatca; const str = (v, n) => (v === undefined || v === null ? null : String(v).trim().slice(0, n) || null);
@@ -189,6 +190,7 @@ export async function businessIdentity(ownerId) {
     addressLine: profile?.addressLine || proAddress, phone: profile?.phone || pro?.phone || null,
     email: profile?.email || pro?.email || null, footerNote: profile?.footerNote || 'Thank you for your patronage!',
     paymentDetails: profile?.paymentDetails || null,
+    paperSize: profile?.paperSize || 'a4',
     signatureUrl: profile?.signatureUrl || null,
     vetName: pro?.role === 'vet' ? pro.name || null : null, vcnNumber: pro?.role === 'vet' ? pro.vcnNumber || null : null,
     city: profile?.city || null, country: profile?.country || null, website: profile?.website || null,

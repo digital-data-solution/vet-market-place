@@ -393,6 +393,7 @@ export const getPatient = async (req, res) => {
       name: business.headerName || p.businessName || p.name, vetName: p.name,
       address: business.addressLine || p.address, phone: business.phone || p.phone, email: business.email || p.email,
       vcnNumber: p.vcnNumber, logoUrl: business.logoUrl || null, signatureUrl: business.signatureUrl || null,
+      paperSize: business.paperSize || 'a4',
     } : null;
 
     res.json({ success: true, data: { ...patient, treatments, vaccinations, labResults, clinic } });

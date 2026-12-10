@@ -39,6 +39,8 @@ const businessProfileSchema = new mongoose.Schema(
     // How clients can pay a balance — typed by the owner (e.g. "OPay · 0902… · Name").
     // Printed on invoices that still have a balance due.
     paymentDetails: { type: String, trim: true, maxlength: 300, default: null },
+    // Printer paper for receipts and prescriptions: normal page or a small receipt printer roll.
+    paperSize: { type: String, enum: ['a4', '80mm', '58mm'], default: 'a4' },
 
     // Saudi ZATCA e-invoicing. When enabled, every sale gets a sequential
     // invoice number, a UUID and the ZATCA QR code; receipts print as a
