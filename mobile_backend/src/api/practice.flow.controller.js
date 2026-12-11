@@ -260,6 +260,7 @@ export const getTriage = async (req, res) => {
   if (!ctx) return;
   if (!mongoose.isValidObjectId(req.params.patientId)) return res.json({ success: true, data: null });
   try {
+    if (!(await Patient.exists({ _id: req.params.patientId, vet: ctx.userId }))) return res.status(404).json({ success: false, message: 'Patient not found.' });
     const a = await Appointment.findOne({ vet: ctx.userId, patient: req.params.patientId, 'triage.at': { $gte: new Date(Date.now() - 18 * HOUR) } })
       .sort({ 'triage.at': -1 }).select('triage').lean();
     res.json({ success: true, data: a?.triage || null });

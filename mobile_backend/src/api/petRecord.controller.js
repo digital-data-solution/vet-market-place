@@ -131,3 +131,32 @@ export const publicPetRecord = async (req, res) => {
     res.status(500).json({ success: false, message: 'Could not load this record. Please try again.' });
   }
 };
+
+
+// GET /api/v1/pet-record/:token/manifest.webmanifest — public. The "app card"
+// that lets an owner put this pet's page on their phone's home screen
+// (Android "Install app" / "Add to Home screen"). Opens straight to the pet.
+export const petRecordManifest = async (req, res) => {
+  const token = String(req.params.token || '');
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(token)) return res.status(404).json({ success: false });
+  try {
+    const patient = await Patient.findOne({ shareToken: token, shareEnabled: true, isActive: { $ne: false } }).select('name').lean();
+    if (!patient) return res.status(404).json({ success: false });
+    const page = `${SITE}/pet/${token}`;
+    const name = `${patient.name || 'My pet'} · Health record`;
+    res.set('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.send(JSON.stringify({
+      id: page, name, short_name: String(patient.name || 'My pet').slice(0, 12),
+      description: 'Vaccines, visits, bills and bookings from your vet clinic.',
+      start_url: page, scope: page, display: 'standalone', background_color: '#ffffff', theme_color: '#0F766E',
+      icons: [
+        { src: `${SITE}/icon-192.png`, sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: `${SITE}/icon-512.png`, sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: `${SITE}/icon-maskable-512.png`, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      ],
+    }));
+  } catch (e) {
+    res.status(500).json({ success: false });
+  }
+};

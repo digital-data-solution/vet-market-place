@@ -54,6 +54,7 @@ export const listDocuments = async (req, res) => {
   if (!ctx) return;
   try {
     if (!isId(req.params.id)) return res.json({ success: true, data: { estimates: [], consents: [] } });
+    if (!(await Patient.exists({ _id: req.params.id, vet: ctx.userId }))) return res.status(404).json({ success: false, message: 'Patient not found.' });
     const [estimates, consents] = await Promise.all([
       Estimate.find({ vet: ctx.userId, patient: req.params.id }).sort({ createdAt: -1 }).limit(50).lean(),
       ConsentForm.find({ vet: ctx.userId, patient: req.params.id }).sort({ signedAt: -1 }).limit(50).lean(),
