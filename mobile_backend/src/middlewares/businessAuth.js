@@ -25,7 +25,8 @@ export default async function businessAuth(req, res, next) {
     const staffClaim = verifyStaffToken(token);
     if (staffClaim) {
       const staff = await StaffMember.findOne({ _id: staffClaim.staffId, owner: staffClaim.ownerId, isActive: true })
-        .select('name role permissions owner trialAsOwner trialExpiresAt lastActiveAt');
+        .select('name role permissions owner trialAsOwner trialExpiresAt lastActiveAt demoRole');
+      req.isDemo = !!staff?.demoRole;
       if (!staff) return res.status(401).json({ success: false, message: 'Your access has been revoked. Please contact the owner.' });
       if (staff.trialAsOwner) {
         // Trial link: full owner powers on its own demo business, until expiry.

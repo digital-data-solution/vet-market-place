@@ -19,7 +19,7 @@ import {
   createSale,
   listSales,
   getSale,
-  addSalePayment, createCreditNote, getCreditNote, startTrial, businessSignup,
+  addSalePayment, createCreditNote, getCreditNote, startTrial, startDemo, businessSignup,
   getControlledRegister,
   getSalesSummary,
   listCustomers,
@@ -33,6 +33,7 @@ import {
   recordClinicUse, listClinicUse, getStoreReport,
 } from '../api/business.controller.js';
 import businessAuth from '../middlewares/businessAuth.js';
+import noDemo from '../middlewares/demoGuard.js';
 
 const router = express.Router();
 
@@ -40,6 +41,7 @@ const router = express.Router();
 router.get('/pricing', getBusinessPricing);
 router.post('/staff/login', staffLogin);
 router.post('/trial/start', startTrial); // public no-password trial link
+router.post('/demo/start', startDemo);   // public shared demo clinic (sample data)
 router.post('/signup', rateLimit({ windowMs: 60 * 60 * 1000, max: 10, message: { success: false, message: 'Too many sign-ups from here. Please try again later.' } }), businessSignup);
 
 // Everything below requires owner (Supabase) OR staff (scoped) auth
@@ -86,10 +88,10 @@ router.get('/customers', listCustomers);
 
 // Staff / sales reps
 router.get('/staff',             listStaff);
-router.post('/staff',            createStaff);
+router.post('/staff',            noDemo, createStaff);
 router.get('/staff/me',          staffMe);
 router.post('/staff/verify-pin', verifyStaffPin);
-router.put('/staff/:id',         updateStaff);
-router.delete('/staff/:id',      deleteStaff);
+router.put('/staff/:id',         noDemo, updateStaff);
+router.delete('/staff/:id',      noDemo, deleteStaff);
 
 export default router;

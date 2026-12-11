@@ -17,6 +17,7 @@ import {
   retryZatca,
 } from '../api/business.reports.controller.js';
 import businessAuth from '../middlewares/businessAuth.js';
+import noDemo from '../middlewares/demoGuard.js';
 
 const router = express.Router();
 
@@ -24,17 +25,17 @@ router.use(businessAuth);
 
 // Self-service Settings hub (entitlements + profile + completion + PIN state)
 router.get('/settings', getSettings);
-router.post('/owner-pin', setOwnerPin);
+router.post('/owner-pin', noDemo, setOwnerPin);
 router.post('/verify-owner-pin', verifyOwnerPin);
 
 // Receipt identity (logo/header/footer)
 router.get('/business-profile', getBusinessProfile);
-router.put('/business-profile', updateBusinessProfile);
+router.put('/business-profile', noDemo, updateBusinessProfile);
 
 // Saudi ZATCA phase 2 (Fatoora): connect with OTP, status, retry reporting
 router.get('/zatca', getZatcaStatus);
-router.post('/zatca/connect', connectZatca);
-router.post('/zatca/retry', retryZatca);
+router.post('/zatca/connect', noDemo, connectZatca);
+router.post('/zatca/retry', noDemo, retryZatca);
 
 // Receipt data for one sale
 router.get('/receipt/:saleId', getReceipt);

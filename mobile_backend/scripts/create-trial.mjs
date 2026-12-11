@@ -22,7 +22,7 @@ import '../src/models/Batch.js'; import '../src/models/CreditNote.js'; import '.
 import '../src/models/Client.js'; import '../src/models/Patient.js'; import '../src/models/TreatmentRecord.js';
 import '../src/models/VaccinationRecord.js'; import '../src/models/LabResult.js'; import '../src/models/Appointment.js';
 import '../src/models/Hospitalization.js'; import '../src/models/SurgeryRecord.js'; import '../src/models/GroomingRecord.js';
-import '../src/models/ClinicalProcedure.js'; import '../src/lib/zatca/device.js';
+import '../src/models/ClinicalProcedure.js'; import '../src/models/Estimate.js'; import '../src/models/ConsentForm.js'; import '../src/models/BookingRequest.js'; import '../src/lib/zatca/device.js';
 import { clearTrialSpace, trialUsage, COUNTRY_BLANK } from '../src/lib/trialSpace.js';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > -1 ? process.argv[i + 1] : d; };

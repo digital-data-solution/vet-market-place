@@ -63,6 +63,13 @@ const staffSchema = new mongoose.Schema(
     trialActiveDays:    { type: [String], default: [] },  // 'YYYY-MM-DD' (UTC) days with any activity
     trialLabel:         { type: String, default: null },  // who it was made for, e.g. "Dr Mamoun, Riyadh" (internal)
 
+    // Shared demo clinic (xpressvetmarketplace.com/demo): which sample role this
+    // login is (owner/reception/vet/lab/cashier), its country, and when the
+    // clinic was last refilled with sample data (once per local day).
+    demoRole:    { type: String, enum: ['owner', 'reception', 'vet', 'lab', 'cashier', null], default: null },
+    demoCountry: { type: String, default: null },
+    demoResetAt: { type: Date, default: null },
+
     isActive:     { type: Boolean, default: true },
     lastActiveAt: { type: Date, default: null },
   },

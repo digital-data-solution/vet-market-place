@@ -28,6 +28,7 @@ import Client from '../models/Client.js';
 import logger from '../lib/logger.js';
 import CreditNote from '../models/CreditNote.js';
 import { zatcaQr, nextInvoiceNo, newInvoiceUuid, zatcaReadiness } from '../lib/zatca.js';
+import { DEMO_COUNTRIES, DEMO_ROLES, resetDemoIfStale } from '../lib/demoClinic.js';
 import { computeTotals } from '../lib/zatca/phase2.js';
 import { activeDevice, issueSigned, reportDoc, specForCreditNote } from '../lib/zatca/device.js';
 import { logActivity } from '../lib/activityLogger.js';
@@ -1115,7 +1116,10 @@ export const listStaff = async (req, res) => {
   const ctx = await requireOwner(req, res);
   if (!ctx) return;
   try {
-    const staff = await StaffMember.find({ owner: ctx.userId }).sort({ createdAt: 1 }).lean(); // hashes excluded by select:false
+    // Staff (own-phone login) only need names for the switcher and audit filters:
+    // usernames and permissions stay with the owner.
+    const fields = ctx.staff ? '_id name role isActive' : '';
+    const staff = await StaffMember.find({ owner: ctx.userId }).select(fields).sort({ createdAt: 1 }).lean(); // hashes excluded by select:false
     res.json({ success: true, data: staff });
   } catch (error) {
     logger.error('List staff error', { error: error.message });
@@ -1343,6 +1347,35 @@ export const startTrial = async (req, res) => {
   } catch (error) {
     logger.error('Start trial error', { error: error.message });
     res.status(500).json({ success: false, message: 'Could not open the trial. Please try again.' });
+  }
+};
+
+// POST /business/demo/start { country: 'NG'|'SA', role } — public. Opens the
+// shared DEMO clinic (made-up sample data, refilled each day) as one of five
+// roles, each with the same permissions a real clinic would give that person.
+export const startDemo = async (req, res) => {
+  const cc = String(req.body?.country || 'NG').toUpperCase();
+  const role = String(req.body?.role || 'owner').toLowerCase();
+  if (!DEMO_COUNTRIES.includes(cc) || !DEMO_ROLES[role]) return res.status(400).json({ success: false, message: 'This demo link is not valid.' });
+  try {
+    const ownerStaff = await StaffMember.findOne({ demoRole: 'owner', demoCountry: cc, isActive: true }).select('owner demoResetAt');
+    if (!ownerStaff) return res.status(404).json({ success: false, message: 'The demo is not available right now. Please message Xpress Vet on WhatsApp.' });
+    await resetDemoIfStale(ownerStaff, cc);
+    const staff = await StaffMember.findOne({ owner: ownerStaff.owner, demoRole: role, isActive: true }).select('name role permissions owner trialAsOwner trialExpiresAt');
+    if (!staff) return res.status(404).json({ success: false, message: 'This demo role is not available.' });
+    const token = signStaffToken({ staffId: staff._id, ownerId: staff.owner });
+    const now = new Date();
+    StaffMember.updateOne({ _id: staff._id }, { $set: { lastActiveAt: now }, $inc: { trialOpens: 1 }, $addToSet: { trialActiveDays: now.toISOString().slice(0, 10) } }).catch(() => {});
+    const isOwner = role === 'owner';
+    const perms = staff.permissions?.toObject?.() || staff.permissions || {};
+    res.json({ success: true, data: { token, staff: {
+      id: String(staff._id), name: staff.name, role: isOwner ? 'owner' : staff.role, permissions: perms,
+      ownerId: String(staff.owner), businessName: 'Demo Veterinary Clinic', demo: true, demoRole: role, demoCountry: cc,
+      ...(isOwner ? { trial: true, trialExpiresAt: staff.trialExpiresAt } : {}),
+    } } });
+  } catch (error) {
+    logger.error('Start demo error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not open the demo. Please try again.' });
   }
 };
 

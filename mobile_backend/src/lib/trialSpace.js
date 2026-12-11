@@ -10,7 +10,7 @@ export const TRIAL_EMAIL = /@trial\.xpressvet\.invalid$/i;
 const OWNED = {
   owner: ['Product', 'Sale', 'StockMovement', 'Batch', 'CreditNote', 'DayClose', 'FeeItem'],
   vet: ['Client', 'Patient', 'TreatmentRecord', 'VaccinationRecord', 'LabResult', 'Appointment', 'Hospitalization',
-    'SurgeryRecord', 'GroomingRecord', 'ClinicalProcedure'],
+    'SurgeryRecord', 'GroomingRecord', 'ClinicalProcedure', 'Estimate', 'ConsentForm', 'BookingRequest'],
 };
 
 // Country settings only (money, time zone, receipt tax rate) — no names, no
@@ -24,7 +24,7 @@ export const COUNTRY_BLANK = {
 const model = (n) => mongoose.models[n] || null;
 
 /** Delete everything the trial clinic holds and reset its settings to blank. */
-export async function clearTrialSpace(ownerId, countryKey = 'NG') {
+export async function clearTrialSpace(ownerId, countryKey = 'NG', { keepStaff = null } = {}) {
   const User = model('User');
   const owner = await User.findById(ownerId).select('email');
   if (!owner || !TRIAL_EMAIL.test(owner.email || '')) throw new Error('Not a trial account — refusing to clear it.');
@@ -37,7 +37,7 @@ export async function clearTrialSpace(ownerId, countryKey = 'NG') {
     }
   }
   const Staff = model('StaffMember');
-  const s = await Staff.deleteMany({ owner: ownerId, trialAsOwner: { $ne: true } });
+  const s = await Staff.deleteMany({ owner: ownerId, trialAsOwner: { $ne: true }, ...(keepStaff ? { $nor: [keepStaff] } : {}) });
   if (s.deletedCount) removed.StaffMember = s.deletedCount;
   const Zd = model('ZatcaDevice');
   if (Zd) { const z = await Zd.deleteMany({ owner: ownerId }); if (z.deletedCount) removed.ZatcaDevice = z.deletedCount; }

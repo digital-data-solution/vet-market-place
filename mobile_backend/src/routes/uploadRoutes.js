@@ -21,6 +21,7 @@ import multer  from 'multer';
 
 import { protect }                                  from '../middlewares/authMiddleware.js';
 import businessAuth                                 from '../middlewares/businessAuth.js';
+import noDemo from '../middlewares/demoGuard.js';
 import { uploadToCloudinary, deleteFromCloudinary, uploadClinicalFile } from '../lib/cloudinaryUpload.js';
 import User                                         from '../models/User.js';
 import cache                                        from '../lib/cache.js';
@@ -154,7 +155,7 @@ router.post('/', protect, singleImage('image'), async (req, res) => {
 // profileImage/mediaImages and does not enforce media plan limits — it just
 // stores the file under a per-owner folder and returns its URL.
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/asset', businessAuth, singleImage('image'), async (req, res) => {
+router.post('/asset', businessAuth, noDemo, singleImage('image'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ success: false, message: 'No image file provided.' });
     const ownerId = req.businessOwnerId || req.user?._id;
@@ -182,7 +183,7 @@ const clinicalUpload = multer({
     : cb(new Error('Only photos, videos, PDF or Word documents can be attached.'))),
 });
 
-router.post('/clinical-file', businessAuth, (req, res, next) => {
+router.post('/clinical-file', businessAuth, noDemo, (req, res, next) => {
   clinicalUpload.single('file')(req, res, (err) => {
     if (!err) return next();
     const msg = err.code === 'LIMIT_FILE_SIZE' ? 'File is too large. Videos up to 25 MB, other files up to 10 MB.' : err.message || 'File upload error.';
