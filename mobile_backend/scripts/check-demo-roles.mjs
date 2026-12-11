@@ -55,6 +55,8 @@ const CHECKS = [
   ['Add a stock item', 'POST', '/api/v1/business/products', { name: 'Role test item', sellPrice: 1 }, 'O'],
   ['Restock an item', 'POST', `/api/v1/business/products/${prod._id}/restock`, { quantity: 1 }, 'O'],
   ['Adjust stock (damaged/missing)', 'POST', `/api/v1/business/products/${prod._id}/adjust`, { delta: -1, reason: 'damaged' }, 'O'],
+  ['See owner updates (inbox)', 'GET', '/api/v1/practice/owner-updates', null, 'O N V'],
+  ['Answer an owner update', 'POST', '/api/v1/practice/owner-updates/000000000000000000000000', { reply: 'role test' }, 'O N V'],
   ['See reorder list', 'GET', '/api/v1/business/reorder', null, 'O'],
   ['Create supplier order', 'POST', '/api/v1/business/purchase-orders', { supplier: 'Role test', lines: [{ productId: prod._id, quantity: 1 }] }, 'O'],
   ['Receive supplier order', 'POST', '/api/v1/business/purchase-orders/000000000000000000000000/receive', {}, 'O'],

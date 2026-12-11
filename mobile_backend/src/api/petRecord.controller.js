@@ -4,6 +4,7 @@
 // contact, with no login. The clinic can switch the link off at any time.
 import crypto from 'crypto';
 import Patient from '../models/Patient.js';
+import { ownerUpdatesForPage } from './practice.ownerUpdates.controller.js';
 import TreatmentRecord from '../models/TreatmentRecord.js';
 import VaccinationRecord from '../models/VaccinationRecord.js';
 import LabResult from '../models/LabResult.js';
@@ -105,7 +106,7 @@ export const publicPetRecord = async (req, res) => {
     const vet = patient.vet;
     const now = new Date();
     const [treatments, vaccinations, labResults, appointments, surgeries, ident] = await Promise.all([
-      TreatmentRecord.find({ patient: patient._id, vet }).sort({ date: -1 }).limit(50).lean(),
+      TreatmentRecord.find({ patient: patient._id, vet, visitType: { $ne: 'Owner update (remote)' } }).sort({ date: -1 }).limit(50).lean(),
       VaccinationRecord.find({ patient: patient._id, vet }).sort({ dateGiven: -1 }).limit(100).lean(),
       LabResult.find({ patient: patient._id, vet }).sort({ performedAt: -1 }).limit(50).lean(),
       Appointment.find({ patient: patient._id, vet, start: { $gte: now }, status: { $nin: ['cancelled', 'no_show'] } }).sort({ start: 1 }).limit(10).lean(),
@@ -114,18 +115,19 @@ export const publicPetRecord = async (req, res) => {
     ]);
     // Unpaid bills for this pet or its owner, and the owner's booking requests.
     const billOr = [{ patient: patient._id }]; if (patient.client) billOr.push({ client: patient.client });
-    const [unpaid, requests] = await Promise.all([
+    const [unpaid, requests, ownerUpdates] = await Promise.all([
       Sale.find({ owner: vet, creditNote: null, $or: billOr, $expr: { $gt: ['$total', '$amountPaid'] } })
         .select('createdAt total amountPaid').sort({ createdAt: -1 }).limit(20).lean().catch(() => []),
       BookingRequest.find({ patient: patient._id, createdAt: { $gte: new Date(now.getTime() - 60 * 86400000) } })
         .sort({ createdAt: -1 }).limit(5).lean().catch(() => []),
+      ownerUpdatesForPage(patient._id),
     ]);
     const b = ident?.business || {};
     const clinic = { name: b.headerName || 'Your clinic', phone: b.phone || null, address: b.addressLine || null, logoUrl: b.logoUrl || null, paymentDetails: b.paymentDetails || null, currencySymbol: b.currencySymbol || '₦' };
     Patient.updateOne({ _id: patient._id }, { $inc: { shareViews: 1 }, $set: { shareLastViewedAt: now } }).catch(() => {});
     res.set('Cache-Control', 'no-store');
     res.set('X-Robots-Tag', 'noindex');
-    res.json({ success: true, data: ownerView({ patient, clinic, treatments, vaccinations, labResults, appointments, surgeries, unpaid, requests, now }) });
+    res.json({ success: true, data: { ...ownerView({ patient, clinic, treatments, vaccinations, labResults, appointments, surgeries, unpaid, requests, now }), ownerUpdates } });
   } catch (error) {
     logger.error('publicPetRecord error', { error: error.message });
     res.status(500).json({ success: false, message: 'Could not load this record. Please try again.' });

@@ -53,6 +53,8 @@ import { addProblem, updateProblem, deleteProblem, issueCertificate } from '../a
 import { listBookingRequests, handleBookingRequest } from '../api/practice.booking.controller.js';
 import { listDocuments, createEstimate, updateEstimate, setEstimateStatus, createConsent } from '../api/practice.docs.controller.js';
 
+import { listOwnerUpdates, handleOwnerUpdate } from '../api/practice.ownerUpdates.controller.js';
+
 const router = express.Router();
 
 router.get('/pricing', getPracticePricing); // public — safe to show unauthenticated
@@ -99,6 +101,8 @@ router.put('/estimates/:id', updateEstimate);
 router.post('/estimates/:id/status', setEstimateStatus);
 router.get('/booking-requests', listBookingRequests);
 router.post('/booking-requests/:id', handleBookingRequest);
+router.get('/owner-updates', listOwnerUpdates);
+router.post('/owner-updates/:id', handleOwnerUpdate);
 router.post('/patients/:id/consents', createConsent);
 
 // Problem list + certificates

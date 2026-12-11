@@ -28,6 +28,8 @@ import adminGrantsRoutes       from './routes/admin.grants.routes.js';
 import emailRoutes             from './routes/email.routes.js';
 import practiceRoutes          from './routes/practice.routes.js';
 import { publicPetRecord, petRecordManifest } from './api/petRecord.controller.js';
+import multer from 'multer';
+import { postOwnerUpdate } from './api/practice.ownerUpdates.controller.js';
 import { requestBooking }      from './api/practice.booking.controller.js';
 import businessRoutes          from './routes/business.routes.js';
 import businessReportsRoutes   from './routes/business.reports.routes.js';
@@ -673,7 +675,12 @@ app.use('/api/admin/grants',        adminGrantsRoutes);
 app.use('/api/email',               emailRoutes);
 app.get('/api/v1/pet-record/:token/manifest.webmanifest', publicVetLimiter, petRecordManifest); // public, home-screen app card
 app.get('/api/v1/pet-record/:token', publicVetLimiter, publicPetRecord); // public, owner follow-up link
-app.post('/api/v1/pet-record/:token/booking-request', publicVetLimiter, requestBooking); // public, owner asks for a visit
+app.post('/api/v1/pet-record/:token/booking-request', publicVetLimiter, requestBooking);
+// Public: owner sends "how is my pet doing" (+ optional photo, max 8 MB, images only)
+const ownerUpdateUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, f, cb) => (/^image\/(jpeg|png|webp)$/.test(f.mimetype) ? cb(null, true) : cb(new Error('Only photos (JPG, PNG or WebP) can be sent.'))) });
+app.post('/api/v1/pet-record/:token/updates', publicVetLimiter, (req, res, next) => ownerUpdateUpload.single('photo')(req, res, (err) => (err
+  ? res.status(400).json({ success: false, message: err.code === 'LIMIT_FILE_SIZE' ? 'The photo is too large (max 8 MB).' : err.message }) : next())), postOwnerUpdate); // public, owner asks for a visit
 app.use('/api/v1/practice',         practiceRoutes);
 app.use('/api/v1/business/reports', businessReportsRoutes);
 app.use('/api/v1/business',         businessRoutes);

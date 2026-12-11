@@ -10,7 +10,7 @@ export const TRIAL_EMAIL = /@trial\.xpressvet\.invalid$/i;
 const OWNED = {
   owner: ['Product', 'Sale', 'StockMovement', 'Batch', 'CreditNote', 'DayClose', 'FeeItem', 'PurchaseOrder'],
   vet: ['Client', 'Patient', 'TreatmentRecord', 'VaccinationRecord', 'LabResult', 'Appointment', 'Hospitalization',
-    'SurgeryRecord', 'GroomingRecord', 'ClinicalProcedure', 'Estimate', 'ConsentForm', 'BookingRequest'],
+    'SurgeryRecord', 'GroomingRecord', 'ClinicalProcedure', 'Estimate', 'ConsentForm', 'BookingRequest', 'OwnerUpdate'],
 };
 
 // Country settings only (money, time zone, receipt tax rate) — no names, no

@@ -261,6 +261,8 @@ async function seedDemo(ownerId, cc) {
 
   // An owner asked for a visit from the pet link (waits in Reception > Booking requests)
   await model('BookingRequest').create({ vet, patient: p1._id, client: p1.client, preferredDate: ahead(2), timeOfDay: 'morning', reason: 'Spay surgery: we would like a date', status: 'open' });
+  if (model('OwnerUpdate')) await model('OwnerUpdate').create({ vet, patient: p1._id, client: p1.client, overall: 'better', eating: 'less',
+    note: sa ? 'أفضل اليوم، يأكل قليلًا ويشرب جيدًا.' : 'Much brighter today. Eating a little, drinking well. Stitches look clean.', status: 'new' });
 
   // Estimate waiting for the owner's approval
   const est = [['Spay (dog)', fee('Spay (dog)')], ['Hospital stay (per day)', fee('Hospital stay (per day)')]];

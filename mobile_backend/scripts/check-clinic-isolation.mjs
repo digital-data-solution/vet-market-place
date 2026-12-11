@@ -10,6 +10,7 @@ const get = async (p) => (await (await fetch(B + p, { headers: { Authorization: 
 const pats = await get('/api/v1/practice/patients'); const pat = (Array.isArray(pats) ? pats : pats.items || pats.patients)[0];
 const prods = await get('/api/v1/business/products'); const prod = (Array.isArray(prods) ? prods : prods.items || prods.products)[0];
 const id = pat._id, pid = prod._id;
+const ou = (await get('/api/v1/practice/owner-updates?status=all'))[0];
 const tries = [
   ['Read pet record', 'GET', `/api/v1/practice/patients/${id}`],
   ['Edit pet record', 'PUT', `/api/v1/practice/patients/${id}`, { name: 'HACKED' }],
@@ -21,6 +22,7 @@ const tries = [
   ['Add vaccine', 'POST', `/api/v1/practice/patients/${id}/vaccinations`, { vaccine: 'x' }],
   ['Add lab result', 'POST', `/api/v1/practice/patients/${id}/lab`, { testName: 'x' }],
   ['Read product', 'GET', `/api/v1/business/products/${pid}`],
+  ...(ou ? [['Answer owner update', 'POST', `/api/v1/practice/owner-updates/${ou._id}`, { reply: 'x', addToRecord: true }]] : []),
   ['Restock product', 'POST', `/api/v1/business/products/${pid}/restock`, { quantity: 1 }],
 ];
 let bad = 0, n = 0;
