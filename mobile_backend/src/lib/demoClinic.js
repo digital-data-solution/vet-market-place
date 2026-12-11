@@ -12,7 +12,7 @@ import { clearTrialSpace, COUNTRY_BLANK, TRIAL_EMAIL } from './trialSpace.js';
 import { nextInvoiceNo, newInvoiceUuid } from './zatca.js';
 import { dueTimes } from './treatmentSheet.js';
 
-export const DEMO_COUNTRIES = ['NG', 'SA'];
+export const DEMO_COUNTRIES = ['NG', 'SA', 'GH'];
 export const demoEmail = (cc) => `demo-${String(cc).toLowerCase()}@trial.xpressvet.invalid`;
 
 const ALL = { sell: true, viewReports: true, manageInventory: true, adjustStock: true, manageStaff: true, dispense: true, reception: true, clinical: true, lab: true, nursing: true };
@@ -20,12 +20,12 @@ const NONE = { sell: false, viewReports: false, manageInventory: false, adjustSt
 
 // Each demo role and the exact permissions a real clinic would give that person.
 export const DEMO_ROLES = {
-  owner:     { perms: ALL, names: { NG: 'Dr Ada (Owner)', SA: 'Dr Mona (Owner)' } },
-  reception: { perms: { ...NONE, reception: true }, names: { NG: 'Grace (Reception)', SA: 'Huda (Reception)' } },
-  nurse:     { perms: { ...NONE, nursing: true }, names: { NG: 'Ruth (Nurse / Vet tech)', SA: 'Layla (Nurse / Vet tech)' } },
-  vet:       { perms: { ...NONE, clinical: true, dispense: true }, names: { NG: 'Dr Tobi (Vet)', SA: 'Dr Sami (Vet)' } },
-  lab:       { perms: { ...NONE, lab: true }, names: { NG: 'Emeka (Lab)', SA: 'Yusuf (Lab)' } },
-  cashier:   { perms: { ...NONE, sell: true }, names: { NG: 'Halima (Cashier)', SA: 'Ali (Cashier)' } },
+  owner:     { perms: ALL, names: { NG: 'Dr Ada (Owner)', SA: 'Dr Mona (Owner)', GH: 'Dr Akosua (Owner)' } },
+  reception: { perms: { ...NONE, reception: true }, names: { NG: 'Grace (Reception)', SA: 'Huda (Reception)', GH: 'Efua (Reception)' } },
+  nurse:     { perms: { ...NONE, nursing: true }, names: { NG: 'Ruth (Nurse / Vet tech)', SA: 'Layla (Nurse / Vet tech)', GH: 'Abena (Nurse / Vet tech)' } },
+  vet:       { perms: { ...NONE, clinical: true, dispense: true }, names: { NG: 'Dr Tobi (Vet)', SA: 'Dr Sami (Vet)', GH: 'Dr Kwame (Vet)' } },
+  lab:       { perms: { ...NONE, lab: true }, names: { NG: 'Emeka (Lab)', SA: 'Yusuf (Lab)', GH: 'Kojo (Lab)' } },
+  cashier:   { perms: { ...NONE, sell: true }, names: { NG: 'Halima (Cashier)', SA: 'Ali (Cashier)', GH: 'Ama (Cashier)' } },
 };
 
 const model = (n) => mongoose.models[n];
@@ -120,7 +120,23 @@ const SAMPLE = {
     ],
     money: 1, // prices below are in riyals (second column)
   },
+  GH: {
+    profile: { headerName: 'Demo Veterinary Clinic', addressLine: '1 Sample Avenue', city: 'East Legon, Accra', footerNote: 'Demo clinic — sample data only', paymentDetails: 'Demo only: no real account', locale: 'en' },
+    clients: ['Mrs Akua Mensah', 'Mr Kofi Boateng', 'Alhaji Ibrahim Mahama', 'Mrs Esi Owusu', 'Mr Yaw Asante'],
+    pets: [
+      { c: 0, name: 'Rex', species: 'Dog', breed: 'Boerboel', sex: 'male', age: 3, kg: 52, color: 'Fawn' },
+      { c: 0, name: 'Mimi', species: 'Cat', breed: 'Domestic shorthair', sex: 'female', neutered: true, age: 2, kg: 3.8, color: 'Tabby' },
+      { c: 1, name: 'Bingo', species: 'Dog', breed: 'Lhasa Apso', sex: 'male', age: 6, kg: 7.5, color: 'Cream' },
+      { c: 2, name: 'Layer flock (Pen 1)', species: 'Chicken', breed: 'Layer', sex: 'female', age: 0.6, group: 800 },
+      { c: 3, name: 'Bella', species: 'Dog', breed: 'German Shepherd', sex: 'female', age: 1, kg: 24, color: 'Black and tan' },
+      { c: 4, name: 'Snowy', species: 'Rabbit', breed: 'New Zealand White', sex: 'female', age: 1, kg: 3.2, color: 'White' },
+    ],
+    money: 1, // prices: Nigerian figures converted to cedis (see px)
+  },
 };
+
+// Ghana prices: the Nigerian figure in cedis (~₦100 = GH₵1), rounded the way a clinic would.
+const cedis = (ng) => { const v = ng / 100; return v < 10 ? Math.round(v * 10) / 10 : v < 100 ? Math.round(v) : Math.round(v / 5) * 5; };
 
 // [name, category, unit, cost NG, sell NG, cost SA, sell SA, qty, low-stock level, extras]
 const PRODUCTS = [
@@ -148,6 +164,7 @@ const FEES = [
 
 async function seedDemo(ownerId, cc) {
   const S = SAMPLE[cc]; const sa = cc === 'SA';
+  const px = (ng, sar) => (sa ? sar : cc === 'GH' ? cedis(ng) : ng);
   const vet = ownerId; const now = Date.now();
   const ago = (days, h = 0) => new Date(now - days * DAY - h * 3600000);
   const ahead = (days, h = 0) => new Date(now + days * DAY + h * 3600000);
@@ -160,7 +177,7 @@ async function seedDemo(ownerId, cc) {
   const products = [];
   for (const [name, category, unit, cN, pN, cS, pS, qty, low, x = {}] of PRODUCTS) {
     const p = await model('Product').create({
-      owner: vet, name, category, unit, costPrice: sa ? cS : cN, sellPrice: sa ? pS : pN, quantity: qty, lowStockThreshold: low,
+      owner: vet, name, category, unit, costPrice: px(cN, cS), sellPrice: px(pN, pS), quantity: qty, lowStockThreshold: low,
       supplier: sa ? 'Sample Vet Supplies Co.' : 'Sample Vet Pharma Ltd', isControlled: !!x.controlled, trackBatches: !!x.batch,
     });
     if (x.batch) {
@@ -172,8 +189,8 @@ async function seedDemo(ownerId, cc) {
   const iv = products.find((p) => p.name.startsWith('Ivermectin'));
   if (model('PurchaseOrder')) await model('PurchaseOrder').create({ owner: vet, number: `PO-${new Date().getFullYear()}-0001`, supplier: iv.supplier,
     lines: [{ product: iv._id, name: iv.name, unit: iv.unit, quantity: 10, unitCost: iv.costPrice }], createdByName: names.owner, createdAt: ago(1), updatedAt: ago(1) });
-  await model('FeeItem').insertMany(FEES.map(([name, category, n, s]) => ({ owner: vet, name, category, price: sa ? s : n })));
-  const fee = (n) => { const f = FEES.find((x) => x[0] === n); return sa ? f[3] : f[2]; };
+  await model('FeeItem').insertMany(FEES.map(([name, category, n, s]) => ({ owner: vet, name, category, price: px(n, s) })));
+  const fee = (n) => { const f = FEES.find((x) => x[0] === n); return px(f[2], f[3]); };
   const prod = (start) => products.find((p) => p.name.startsWith(start));
 
   // Clients and patients (no phone numbers on purpose)
@@ -240,7 +257,7 @@ async function seedDemo(ownerId, cc) {
   await model('Hospitalization').create({
     orders, doses,
     vet, client: p0.client, patient: p0._id, reason: 'Acute gastroenteritis: IV fluids and observation', ward: 'Kennel 2', admittedAt: ago(2, 2),
-    estimatedCost: sa ? 900 : 45000, createdByName: names.vet,
+    estimatedCost: px(45000, 900), createdByName: names.vet,
     dailyLogs: [
       { at: ago(2, 1), note: 'Admitted. IV line placed, fluids running.', temperature: 39.6, weightKg: 52, medication: "Ringer's lactate 100 ml/h", byName: names.vet },
       { at: ago(1, 4), note: 'No vomiting overnight. Drinking a little.', temperature: 39.0, medication: "Ringer's lactate 60 ml/h", feeding: 'Small bland meal, ate half', byName: names.vet },
@@ -294,6 +311,6 @@ async function seedDemo(ownerId, cc) {
   };
   await sale({ days: 30, client: p0.client, patient: p0._id, treatment: visits[0]._id, services: ['Consultation'], items: [[prod('Meloxicam'), 1]], method: 'transfer', staffName: names.cashier });
   await sale({ days: 10, client: p2.client, patient: p2._id, treatment: visits[2]._id, services: ['Recheck visit'], items: [[prod('Amoxicillin'), 7]], staffName: names.cashier });
-  await sale({ days: 5, client: p3.client, patient: p3._id, treatment: visits[3]._id, services: ['Farm visit'], items: [[prod('Oxytetracycline'), 2]], paid: sa ? 300 : 15000, method: 'transfer', staffName: names.cashier });
+  await sale({ days: 5, client: p3.client, patient: p3._id, treatment: visits[3]._id, services: ['Farm visit'], items: [[prod('Oxytetracycline'), 2]], paid: px(15000, 300), method: 'transfer', staffName: names.cashier });
   await sale({ days: 1, items: [[prod('Premium dog food'), 1], [prod('Dewormer'), 2]], method: 'card', staffName: names.cashier });
 }
