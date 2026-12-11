@@ -208,22 +208,29 @@ async function seedDemo(ownerId, cc) {
   await model('Patient').updateOne({ _id: p2._id }, { $set: { allergies: 'Reacts to chicken-based food' } });
 
   // Visits
+  // Sample visits fit each country's animals (SA: p0 is a cat, p2 a big dog, p3 a falcon).
+  const w0 = S.pets[0].kg, cat0 = S.pets[0].species === 'Cat', w2 = S.pets[2].kg;
+  const melox = cat0 ? { strength: 0.5, doseMgPerKg: 0.05 } : { strength: 1.5, doseMgPerKg: 0.1 };
+  const meloxMg = Math.round(melox.doseMgPerKg * w0 * 0.96 * 100) / 100, meloxMl = Math.round((meloxMg / melox.strength) * 10) / 10;
+  const amoxTabs = Math.max(0.5, Math.round((15 * w2) / 250 * 2) / 2);
   const visit = (pet, days, d) => ({ vet, patient: pet._id, client: pet.client, date: ago(days, 3), createdByName: names.vet, ...d });
   const visits = await model('TreatmentRecord').insertMany([
-    visit(p0, 30, { visitType: 'Sick visit', reason: 'Limping on right hind leg for 2 days', weightKg: 50, diagnosis: 'Soft tissue sprain, right stifle', diagnosisStatus: 'tentative',
-      vitals: { temperatureC: 38.9, heartRate: 96, respiratoryRate: 24, mucousMembranes: 'Pink', crtSec: 2, painScore: 4, attitude: 'BAR' },
-      prescriptions: [{ drug: 'Meloxicam', formulation: 'Oral suspension', strength: 1.5, strengthUnit: 'mg/ml', doseMgPerKg: 0.1, doseMg: 5, amount: 3.3, amountUnit: 'ml', weightUsedKg: 50, route: 'Oral', frequency: 'Once daily with food', durationDays: 5 }],
+    visit(p0, 30, { visitType: 'Sick visit', reason: 'Limping on right hind leg for 2 days', weightKg: Math.round(w0 * 0.96 * 10) / 10, diagnosis: 'Soft tissue sprain, right stifle', diagnosisStatus: 'tentative',
+      vitals: { temperatureC: 38.9, heartRate: cat0 ? 180 : 96, respiratoryRate: 24, mucousMembranes: 'Pink', crtSec: 2, painScore: 4, attitude: 'BAR' },
+      prescriptions: [{ drug: 'Meloxicam', formulation: 'Oral suspension', strength: melox.strength, strengthUnit: 'mg/ml', doseMgPerKg: melox.doseMgPerKg, doseMg: meloxMg, amount: meloxMl, amountUnit: 'ml', weightUsedKg: Math.round(w0 * 0.96 * 10) / 10, route: 'Oral', frequency: 'Once daily with food', durationDays: 5 }],
       plan: 'Rest, short lead walks only. Recheck in 1 week.', ownerInstructions: 'Give meloxicam with food. Stop and call us if vomiting.', followUpDate: ago(23) }),
-    visit(p0, 2, { visitType: 'Sick visit', reason: 'Vomiting and not eating since yesterday', weightKg: 52, diagnosis: 'Acute gastroenteritis', diagnosisStatus: 'tentative', differentials: ['Dietary indiscretion', 'Parvovirus', 'Foreign body'],
-      vitals: { temperatureC: 39.6, heartRate: 120, respiratoryRate: 30, mucousMembranes: 'Tacky', crtSec: 2.5, hydration: '6% dehydrated', painScore: 3, attitude: 'QAR' },
+    visit(p0, 2, { visitType: 'Sick visit', reason: 'Vomiting and not eating since yesterday', weightKg: w0, diagnosis: 'Acute gastroenteritis', diagnosisStatus: 'tentative', differentials: cat0 ? ['Dietary indiscretion', 'Hairball', 'Foreign body (string)'] : ['Dietary indiscretion', 'Parvovirus', 'Foreign body'],
+      vitals: { temperatureC: 39.6, heartRate: cat0 ? 210 : 120, respiratoryRate: 30, mucousMembranes: 'Tacky', crtSec: 2.5, hydration: '6% dehydrated', painScore: 3, attitude: 'QAR' },
       treatment: "IV Ringer's lactate, admitted for observation.", plan: 'Blood test (CBC). Admit, fluids, bland diet when vomiting stops.' }),
-    visit(p2, 10, { visitType: 'Recheck', reason: 'Itchy skin flare-up', weightKg: 7.5, diagnosis: 'Atopic dermatitis flare', diagnosisStatus: 'confirmed',
+    visit(p2, 10, { visitType: 'Recheck', reason: 'Itchy skin flare-up', weightKg: w2, diagnosis: 'Atopic dermatitis flare', diagnosisStatus: 'confirmed',
       vitals: { temperatureC: 38.6, heartRate: 110, respiratoryRate: 22, attitude: 'BAR' },
-      prescriptions: [{ drug: 'Amoxicillin', formulation: 'Tablet', strength: 250, strengthUnit: 'mg/tab', doseMgPerKg: 15, doseMg: 112.5, amount: 0.5, amountUnit: 'tab', weightUsedKg: 7.5, route: 'Oral', frequency: 'Twice daily', durationDays: 7 }],
+      prescriptions: [{ drug: 'Amoxicillin', formulation: 'Tablet', strength: 250, strengthUnit: 'mg/tab', doseMgPerKg: 15, doseMg: Math.round(15 * w2 * 10) / 10, amount: amoxTabs, amountUnit: 'tab', weightUsedKg: w2, route: 'Oral', frequency: 'Twice daily', durationDays: 7 }],
       plan: 'Change to fish-based diet. Recheck in 3 weeks.', followUpDate: ahead(11) }),
+    sa ? visit(p3, 5, { visitType: 'Sick visit', reason: 'Swelling under the right foot, not gripping the perch well', weightKg: S.pets[3].kg, diagnosis: 'Pododermatitis (bumblefoot), grade 2', diagnosisStatus: 'tentative',
+      plan: 'Clean and bandage the foot, padded perch surfaces, recheck in 1 week.', followUpDate: ahead(2) }) :
     visit(p3, 5, { visitType: 'Farm visit', reason: 'Some birds coughing, water intake down', diagnosis: 'Suspected chronic respiratory disease (CRD)', diagnosisStatus: 'tentative',
       prescriptions: [{ drug: 'Oxytetracycline', formulation: 'Water-soluble', route: 'In drinking water', frequency: 'Daily', durationDays: 5, withdrawalMeatDays: 7 }],
-      plan: 'Improve ventilation in House 2. Do not sell birds for meat until withdrawal ends.' }),
+      plan: 'Improve ventilation in the poultry house. Do not sell birds or eggs until the withdrawal period ends.' }),
     visit(p1, 60, { visitType: 'Vaccination', reason: 'Annual vaccines', weightKg: 3.8, vitals: { temperatureC: 38.4, attitude: 'BAR' }, plan: 'Next vaccines in 1 year.' }),
   ]);
 
@@ -239,7 +246,7 @@ async function seedDemo(ownerId, cc) {
   // Lab: one finished abnormal result, one request waiting in the lab queue
   await model('LabResult').insertMany([
     { vet, patient: p2._id, client: p2.client, testName: 'Skin scraping', sampleType: 'Skin', results: 'No mites seen. Some yeast cells.', status: 'abnormal', performedAt: ago(10), resultAt: ago(10), seenAt: ago(10), technicianName: names.lab, createdByName: names.lab },
-    { vet, patient: p0._id, client: p0.client, testName: 'Complete blood count (CBC)', sampleType: 'Blood (EDTA)', status: 'pending', performedAt: ago(0, 1), requestedAt: ago(0, 1), requestedByName: names.vet, urgent: true, notes: 'Vomiting dog, check for infection', createdByName: names.vet },
+    { vet, patient: p0._id, client: p0.client, testName: 'Complete blood count (CBC)', sampleType: 'Blood (EDTA)', status: 'pending', performedAt: ago(0, 1), requestedAt: ago(0, 1), requestedByName: names.vet, urgent: true, notes: `Vomiting ${cat0 ? 'cat' : 'dog'}, check for infection`, createdByName: names.vet },
   ]);
 
   // Ward: admitted with fluid therapy + a treatment sheet (past doses ticked by the nurse)
@@ -259,8 +266,8 @@ async function seedDemo(ownerId, cc) {
     vet, client: p0.client, patient: p0._id, reason: 'Acute gastroenteritis: IV fluids and observation', ward: 'Kennel 2', admittedAt: ago(2, 2),
     estimatedCost: px(45000, 900), createdByName: names.vet,
     dailyLogs: [
-      { at: ago(2, 1), note: 'Admitted. IV line placed, fluids running.', temperature: 39.6, weightKg: 52, medication: "Ringer's lactate 100 ml/h", byName: names.vet },
-      { at: ago(1, 4), note: 'No vomiting overnight. Drinking a little.', temperature: 39.0, medication: "Ringer's lactate 60 ml/h", feeding: 'Small bland meal, ate half', byName: names.vet },
+      { at: ago(2, 1), note: 'Admitted. IV line placed, fluids running.', temperature: 39.6, weightKg: w0, medication: sa ? "Ringer's lactate 10 ml/h" : "Ringer's lactate 100 ml/h", byName: names.vet },
+      { at: ago(1, 4), note: 'No vomiting overnight. Drinking a little.', temperature: 39.0, medication: sa ? "Ringer's lactate 8 ml/h" : "Ringer's lactate 60 ml/h", feeding: 'Small bland meal, ate half', byName: names.vet },
       { at: ago(0, 2), note: 'Bright, ate full bland meal.', temperature: 38.7, feeding: 'Bland diet x3', byName: names.vet },
     ],
   });
