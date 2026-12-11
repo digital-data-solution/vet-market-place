@@ -15,6 +15,7 @@ import GroomingRecord from '../models/GroomingRecord.js';
 import ClinicalProcedure from '../models/ClinicalProcedure.js';
 import { requireVet } from './practice.controller.js';
 import logger from '../lib/logger.js';
+import { stayCounts } from '../lib/treatmentSheet.js';
 
 // Confirm the patient belongs to this clinic (tenant isolation). Returns the
 // patient doc or null (after sending 404).
@@ -352,5 +353,97 @@ export const getPatientClinical = async (req, res) => {
   } catch (error) {
     logger.error('getPatientClinical error', { error: error.message });
     res.status(500).json({ success: false, message: 'Failed to load clinical records.' });
+  }
+};
+
+// ── WARD TREATMENT SHEET ─────────────────────────────────────────────────────
+// The doctor writes orders (drug, dose, route, every N hours / once / as
+// needed); the doctor or nursing staff record each dose as given or skipped.
+// Each entry is stamped with the logged-in person's name.
+const KINDS = ['medication', 'fluids', 'check', 'feeding', 'other'];
+const str = (v, n) => (v == null ? undefined : String(v).trim().slice(0, n) || undefined);
+
+// POST /hospitalizations/:id/orders  { kind, name, dose, route, everyHours|null, prn, startAt?, durationHours?, instructions }
+export const addOrder = async (req, res) => {
+  const ctx = await requireVet(req, res, { perm: 'clinical' });
+  if (!ctx) return;
+  try {
+    const name = str(req.body.name, 160);
+    if (!name) return res.status(400).json({ success: false, message: 'Enter the drug or task.' });
+    const every = req.body.everyHours === '' || req.body.everyHours == null ? null : Number(req.body.everyHours);
+    if (every !== null && !(every >= 1 && every <= 48)) return res.status(400).json({ success: false, message: 'Every … hours must be between 1 and 48.' });
+    const startAt = req.body.startAt ? new Date(req.body.startAt) : new Date();
+    if (Number.isNaN(startAt.getTime())) return res.status(400).json({ success: false, message: 'Check the start time.' });
+    const dur = Number(req.body.durationHours);
+    const order = {
+      kind: KINDS.includes(req.body.kind) ? req.body.kind : 'medication', name,
+      dose: str(req.body.dose, 80), route: str(req.body.route, 40), everyHours: req.body.prn ? null : every, prn: !!req.body.prn,
+      startAt, endAt: dur > 0 && dur <= 24 * 60 ? new Date(startAt.getTime() + dur * 3600000) : null,
+      instructions: str(req.body.instructions, 300), orderedByName: ctx.actorName,
+    };
+    const stay = await Hospitalization.findOneAndUpdate({ _id: req.params.id, vet: ctx.userId, status: 'admitted' }, { $push: { orders: order } }, { new: true });
+    if (!stay) return res.status(404).json({ success: false, message: 'This patient is not in the ward.' });
+    res.status(201).json({ success: true, data: stay });
+  } catch (error) {
+    logger.error('addOrder error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not add the order.' });
+  }
+};
+
+// POST /hospitalizations/:id/orders/:orderId/stop
+export const stopOrder = async (req, res) => {
+  const ctx = await requireVet(req, res, { perm: 'clinical' });
+  if (!ctx) return;
+  try {
+    const stay = await Hospitalization.findOneAndUpdate(
+      { _id: req.params.id, vet: ctx.userId, orders: { $elemMatch: { _id: req.params.orderId, stoppedAt: null } } },
+      { $set: { 'orders.$.stoppedAt': new Date(), 'orders.$.stoppedByName': ctx.actorName } }, { new: true },
+    );
+    if (!stay) return res.status(404).json({ success: false, message: 'Order not found or already stopped.' });
+    res.json({ success: true, data: stay });
+  } catch (error) {
+    logger.error('stopOrder error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not stop the order.' });
+  }
+};
+
+// POST /hospitalizations/:id/doses  { orderId, dueAt|null, status: 'given'|'skipped', note }
+export const recordDose = async (req, res) => {
+  const ctx = await requireVet(req, res, { perm: ['clinical', 'nursing'] });
+  if (!ctx) return;
+  try {
+    const status = req.body.status === 'skipped' ? 'skipped' : 'given';
+    const note = str(req.body.note, 300);
+    if (status === 'skipped' && !note) return res.status(400).json({ success: false, message: 'Say why the dose was skipped.' });
+    const stay = await Hospitalization.findOne({ _id: req.params.id, vet: ctx.userId, status: 'admitted' });
+    if (!stay) return res.status(404).json({ success: false, message: 'This patient is not in the ward.' });
+    const order = stay.orders.id(req.body.orderId);
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
+    const dueAt = order.prn || !req.body.dueAt ? null : new Date(req.body.dueAt);
+    if (dueAt && Number.isNaN(dueAt.getTime())) return res.status(400).json({ success: false, message: 'Check the dose time.' });
+    if (dueAt && stay.doses.some((d) => String(d.order) === String(order._id) && d.dueAt && d.dueAt.getTime() === dueAt.getTime())) {
+      return res.status(409).json({ success: false, message: 'This dose was already recorded by someone else. Refresh the sheet.' });
+    }
+    stay.doses.push({ order: order._id, dueAt, status, note, at: new Date(), byName: ctx.actorName });
+    await stay.save();
+    res.status(201).json({ success: true, data: stay });
+  } catch (error) {
+    logger.error('recordDose error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not record the dose.' });
+  }
+};
+
+// GET /ward/due — overdue and due-now counts across the ward (badge on the hub).
+export const wardDue = async (req, res) => {
+  const ctx = await requireVet(req, res);
+  if (!ctx) return;
+  try {
+    const stays = await Hospitalization.find({ vet: ctx.userId, status: 'admitted', 'orders.0': { $exists: true } }).select('orders doses').lean();
+    let overdue = 0; let due = 0;
+    for (const s of stays) { const c = stayCounts(s); overdue += c.overdue; due += c.due; }
+    res.json({ success: true, data: { overdue, due } });
+  } catch (error) {
+    logger.error('wardDue error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not load the ward.' });
   }
 };

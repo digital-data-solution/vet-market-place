@@ -18,6 +18,7 @@ const P = (pats.patients || pats.items || pats)[0]; const pid = P._id;
 const prods = (await call(O, 'GET', '/api/v1/business/products')).j?.data; const prod = (prods.products || prods.items || prods).find((x) => x.sellPrice > 0 && x.quantity > 20);
 const q = (await call(O, 'GET', '/api/v1/practice/lab-queue')).j?.data; const lab = (q.items || q.queue || q)[0];
 const h = (await call(O, 'GET', '/api/v1/practice/hospitalizations?status=admitted')).j?.data; const hosp = (h.items || h.hospitalizations || h)[0];
+const prnOrder = (hosp?.orders || []).find((o) => o.prn);
 const sl = (await call(O, 'GET', '/api/v1/business/sales')).j?.data; const sale = (sl.sales || sl.items || sl)[0];
 const br = (await call(O, 'GET', '/api/v1/practice/booking-requests')).j?.data; const breq = (br.items || br.requests || br)[0];
 const ap = (await call(O, 'GET', '/api/v1/practice/appointments')).j?.data;
@@ -42,6 +43,10 @@ const CHECKS = [
   ['Admit to ward', 'POST', `/api/v1/practice/patients/${pid}/hospitalizations`, { reason: 'role test', ward: 'K9' }, 'O V'],
   ['Write on ward chart', 'POST', `/api/v1/practice/hospitalizations/${hosp?._id}/logs`, { note: 'role test' }, 'O N V'],
   ['See lab queue', 'GET', '/api/v1/practice/lab-queue', null, 'O V L'],
+  ['Add a treatment-sheet order', 'POST', `/api/v1/practice/hospitalizations/${hosp?._id}/orders`, { name: 'Role test drug', dose: '1 ml', route: 'SC', everyHours: 12 }, 'O V'],
+  ['Tick a dose as given', 'POST', `/api/v1/practice/hospitalizations/${hosp?._id}/doses`, { orderId: prnOrder?._id, status: 'given', note: 'role test' }, 'O N V'],
+  ['Stop an order', 'POST', `/api/v1/practice/hospitalizations/${hosp?._id}/orders/000000000000000000000000/stop`, null, 'O V'],
+  ['See ward doses due', 'GET', '/api/v1/practice/ward/due', null, 'O R N V L'],
   ['Enter a lab result', 'PUT', `/api/v1/practice/lab/${lab?._id}`, { results: 'role test', status: 'normal' }, 'O L'],
   ['Change fee list prices', 'POST', '/api/v1/practice/fees', { name: 'Role test fee', price: 1 }, 'O'],
   ['Make a sale', 'POST', '/api/v1/business/sales', { items: [{ productId: prod._id, quantity: 1 }], paymentMethod: 'cash' }, 'O C'],

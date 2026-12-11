@@ -28,7 +28,7 @@ import {
   admitPatient,
   addHospitalizationLog,
   updateHospitalization,
-  dischargePatient,
+  dischargePatient, addOrder, stopOrder, recordDose, wardDue,
   deleteHospitalization,
   createSurgery,
   updateSurgery,
@@ -140,6 +140,10 @@ router.get('/hospitalizations', listHospitalizations); // ward board (?status=&p
 router.post('/patients/:patientId/hospitalizations', admitPatient);
 router.post('/hospitalizations/:id/logs', addHospitalizationLog);
 router.post('/hospitalizations/:id/discharge', dischargePatient);
+router.post('/hospitalizations/:id/orders', addOrder);            // doctor: treatment sheet order
+router.post('/hospitalizations/:id/orders/:orderId/stop', stopOrder);
+router.post('/hospitalizations/:id/doses', recordDose);             // doctor or nursing: given / skipped
+router.get('/ward/due', wardDue);
 router.put('/hospitalizations/:id', updateHospitalization);
 router.delete('/hospitalizations/:id', deleteHospitalization);
 

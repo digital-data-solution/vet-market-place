@@ -10,6 +10,7 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { clearTrialSpace, COUNTRY_BLANK, TRIAL_EMAIL } from './trialSpace.js';
 import { nextInvoiceNo, newInvoiceUuid } from './zatca.js';
+import { dueTimes } from './treatmentSheet.js';
 
 export const DEMO_COUNTRIES = ['NG', 'SA'];
 export const demoEmail = (cc) => `demo-${String(cc).toLowerCase()}@trial.xpressvet.invalid`;
@@ -220,8 +221,20 @@ async function seedDemo(ownerId, cc) {
     { vet, patient: p0._id, client: p0.client, testName: 'Complete blood count (CBC)', sampleType: 'Blood (EDTA)', status: 'pending', performedAt: ago(0, 1), requestedAt: ago(0, 1), requestedByName: names.vet, urgent: true, notes: 'Vomiting dog, check for infection', createdByName: names.vet },
   ]);
 
-  // Ward: Rex admitted with fluid therapy
+  // Ward: admitted with fluid therapy + a treatment sheet (past doses ticked by the nurse)
+  const oid = () => new mongoose.Types.ObjectId();
+  const orders = [
+    { _id: oid(), kind: 'fluids', name: "Ringer's lactate", dose: sa ? '10 ml/h' : '100 ml/h', route: 'IV', everyHours: 4, startAt: ago(2, 2), instructions: 'Check the drip and the IV line', orderedByName: names.vet },
+    { _id: oid(), kind: 'medication', name: sa ? 'Maropitant 10 mg/ml' : 'Metoclopramide 5 mg/ml', dose: sa ? '0.4 ml' : '2 ml', route: sa ? 'SC' : 'IV', everyHours: sa ? 24 : 8, startAt: ago(2, 2), orderedByName: names.vet },
+    { _id: oid(), kind: 'check', name: 'Temperature, pulse, breathing', everyHours: 6, startAt: ago(2, 1), orderedByName: names.vet },
+    { _id: oid(), kind: 'feeding', name: 'Bland diet, small meal', everyHours: 8, startAt: ago(1, 6), orderedByName: names.vet },
+    { _id: oid(), kind: 'medication', name: 'Meloxicam 1.5 mg/ml', dose: sa ? '0.3 ml' : '3.5 ml', route: 'PO', prn: true, startAt: ago(1), instructions: 'Only if painful; with food', orderedByName: names.vet },
+  ];
+  const doses = [];
+  for (const o of orders) for (const t of dueTimes(o, ago(3), ago(0, 1.5))) doses.push({ order: o._id, dueAt: t, status: 'given', at: new Date(t.getTime() + 10 * 60000), byName: names.nurse });
+  if (doses.length) Object.assign(doses[2], { status: 'skipped', note: 'Patient asleep, checked 1 h later instead' });
   await model('Hospitalization').create({
+    orders, doses,
     vet, client: p0.client, patient: p0._id, reason: 'Acute gastroenteritis: IV fluids and observation', ward: 'Kennel 2', admittedAt: ago(2, 2),
     estimatedCost: sa ? 900 : 45000, createdByName: names.vet,
     dailyLogs: [
