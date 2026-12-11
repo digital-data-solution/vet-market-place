@@ -168,6 +168,10 @@ async function seedDemo(ownerId, cc) {
     }
     products.push(p);
   }
+  // One supplier order already placed (shows "on order" on the reorder list)
+  const iv = products.find((p) => p.name.startsWith('Ivermectin'));
+  if (model('PurchaseOrder')) await model('PurchaseOrder').create({ owner: vet, number: `PO-${new Date().getFullYear()}-0001`, supplier: iv.supplier,
+    lines: [{ product: iv._id, name: iv.name, unit: iv.unit, quantity: 10, unitCost: iv.costPrice }], createdByName: names.owner, createdAt: ago(1), updatedAt: ago(1) });
   await model('FeeItem').insertMany(FEES.map(([name, category, n, s]) => ({ owner: vet, name, category, price: sa ? s : n })));
   const fee = (n) => { const f = FEES.find((x) => x[0] === n); return sa ? f[3] : f[2]; };
   const prod = (start) => products.find((p) => p.name.startsWith(start));

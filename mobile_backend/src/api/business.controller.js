@@ -27,6 +27,7 @@ import Patient from '../models/Patient.js';
 import Client from '../models/Client.js';
 import logger from '../lib/logger.js';
 import CreditNote from '../models/CreditNote.js';
+import PurchaseOrder from '../models/PurchaseOrder.js';
 import { zatcaQr, nextInvoiceNo, newInvoiceUuid, zatcaReadiness } from '../lib/zatca.js';
 import { DEMO_COUNTRIES, DEMO_ROLES, resetDemoIfStale } from '../lib/demoClinic.js';
 import { computeTotals } from '../lib/zatca/phase2.js';
@@ -449,7 +450,7 @@ export const createProduct = async (req, res) => {
     const startQty = Math.max(0, parseInt(req.body.quantity, 10) || 0);
     const product = await Product.create({
       owner: ctx.userId, quantity: startQty,
-      ...pick(req.body, ['name', 'sku', 'barcode', 'category', 'unit', 'photo', 'costPrice', 'sellPrice', 'lowStockThreshold', 'trackBatches', 'stockPolicy', 'nafdacNo', 'supplier', 'isControlled']),
+      ...pick(req.body, ['name', 'sku', 'barcode', 'category', 'unit', 'photo', 'costPrice', 'sellPrice', 'lowStockThreshold', 'trackBatches', 'stockPolicy', 'nafdacNo', 'supplier', 'isControlled', 'reorderQty']),
     });
     if (startQty > 0) {
       const actor = await actorFor(ctx, req);
@@ -506,7 +507,7 @@ export const updateProduct = async (req, res) => {
   try {
     const product = await Product.findOneAndUpdate(
       { _id: req.params.id, owner: ctx.userId },
-      { $set: pick(req.body, ['name', 'sku', 'barcode', 'category', 'unit', 'photo', 'costPrice', 'sellPrice', 'lowStockThreshold', 'trackBatches', 'stockPolicy', 'nafdacNo', 'supplier', 'isControlled', 'isActive']) },
+      { $set: pick(req.body, ['name', 'sku', 'barcode', 'category', 'unit', 'photo', 'costPrice', 'sellPrice', 'lowStockThreshold', 'trackBatches', 'stockPolicy', 'nafdacNo', 'supplier', 'isControlled', 'reorderQty', 'isActive']) },
       { new: true },
     );
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
@@ -1521,4 +1522,164 @@ export const getStoreReport = async (req, res) => {
     logger.error('Store report error', { error: error.message });
     res.status(500).json({ success: false, message: 'Failed to build the store report.' });
   }
+};
+
+
+// ── REORDER LIST + SUPPLIER ORDERS ───────────────────────────────────────────
+// Reorder point = the item's low-stock level, OR fewer than 14 days left at the
+// last 30 days' rate of use (sales + clinic use + damage). Suggested order ≈ a
+// 30-day supply (or the item's usual order size), minus what is already on
+// order. Follows common vet-practice inventory guidance: usage + lead time,
+// "two weeks left → order a month", and show open orders to avoid duplicates.
+const DAY_MS = 86400000;
+
+// GET /business/reorder
+export const getReorderList = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  if (blocked(ctx, res, 'manageInventory')) return;
+  try {
+    const owner = new mongoose.Types.ObjectId(String(ctx.userId));
+    const since = new Date(Date.now() - 30 * DAY_MS);
+    const [products, used, open, expiring] = await Promise.all([
+      Product.find({ owner, isActive: true }).select('name unit quantity lowStockThreshold reorderQty supplier costPrice trackBatches').lean(),
+      StockMovement.aggregate([
+        { $match: { owner, createdAt: { $gte: since }, type: { $in: ['sale', 'clinic_use', 'damage'] } } },
+        { $group: { _id: '$product', used: { $sum: { $abs: '$quantityChange' } } } },
+      ]),
+      PurchaseOrder.find({ owner, status: 'ordered' }).select('number lines').lean(),
+      Batch.aggregate([
+        { $match: { owner, isActive: true, quantity: { $gt: 0 }, expiryDate: { $ne: null, $lte: new Date(Date.now() + 60 * DAY_MS) } } },
+        { $group: { _id: '$product', qty: { $sum: '$quantity' }, first: { $min: '$expiryDate' } } },
+      ]),
+    ]);
+    const usedBy = Object.fromEntries(used.map((u) => [String(u._id), u.used]));
+    const expBy = Object.fromEntries(expiring.map((e) => [String(e._id), e]));
+    const onOrder = {}; const onOrderNo = {};
+    for (const po of open) for (const l of po.lines) { const k = String(l.product); onOrder[k] = (onOrder[k] || 0) + Math.max(0, l.quantity - (l.receivedQty || 0)); onOrderNo[k] = po.number; }
+    const items = [];
+    for (const p of products) {
+      const k = String(p._id);
+      const perDay = (usedBy[k] || 0) / 30;
+      const daysLeft = perDay > 0 ? Math.floor(p.quantity / perDay) : null;
+      const low = p.quantity <= (p.lowStockThreshold || 0);
+      const soon = daysLeft !== null && daysLeft < 14;
+      if (!low && !soon) continue;
+      const month = Math.ceil(perDay * 30);
+      const target = p.reorderQty || Math.max(month, (p.lowStockThreshold || 0) * 2, 1);
+      const suggested = Math.max(0, Math.ceil(target - (onOrder[k] || 0)));
+      items.push({
+        productId: k, name: p.name, unit: p.unit, quantity: p.quantity, lowStockThreshold: p.lowStockThreshold, reorderQty: p.reorderQty ?? null,
+        usedLast30: usedBy[k] || 0, daysLeft, reason: low ? 'low' : 'running_out', suggested, unitCost: p.costPrice || 0,
+        supplier: p.supplier || null, onOrder: onOrder[k] || 0, onOrderNumber: onOrderNo[k] || null,
+        expiringSoon: expBy[k] ? { quantity: expBy[k].qty, firstExpiry: expBy[k].first } : null,
+      });
+    }
+    items.sort((a, b) => (a.supplier || '~').localeCompare(b.supplier || '~') || (a.daysLeft ?? -1) - (b.daysLeft ?? -1));
+    res.json({ success: true, data: { items, openOrders: open.length } });
+  } catch (error) {
+    logger.error('Reorder list error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not build the reorder list.' });
+  }
+};
+
+// GET /business/purchase-orders?status=ordered|received|cancelled
+export const listPurchaseOrders = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  if (blocked(ctx, res, 'manageInventory')) return;
+  try {
+    const q = { owner: ctx.userId };
+    if (['ordered', 'received', 'cancelled'].includes(req.query.status)) q.status = req.query.status;
+    const rows = await PurchaseOrder.find(q).sort({ createdAt: -1 }).limit(100).lean();
+    res.json({ success: true, data: rows });
+  } catch (error) {
+    logger.error('List POs error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not load orders.' });
+  }
+};
+
+// POST /business/purchase-orders { supplier, note, lines: [{ productId, quantity, unitCost }] }
+export const createPurchaseOrder = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  if (blocked(ctx, res, 'manageInventory')) return;
+  try {
+    const raw = Array.isArray(req.body.lines) ? req.body.lines.slice(0, 200) : [];
+    const ids = raw.map((l) => l.productId).filter((id) => mongoose.isValidObjectId(id));
+    const prods = await Product.find({ _id: { $in: ids }, owner: ctx.userId }).select('name unit costPrice').lean();
+    const byId = Object.fromEntries(prods.map((p) => [String(p._id), p]));
+    const lines = [];
+    for (const l of raw) {
+      const p = byId[String(l.productId)]; const q = parseInt(l.quantity, 10);
+      if (!p || !(q > 0)) continue;
+      const c = Number(l.unitCost);
+      lines.push({ product: p._id, name: p.name, unit: p.unit, quantity: q, unitCost: Number.isFinite(c) && c >= 0 ? c : (p.costPrice || 0) });
+    }
+    if (!lines.length) return res.status(400).json({ success: false, message: 'Add at least one item with a quantity.' });
+    const year = new Date().getFullYear(); const prefix = `PO-${year}-`;
+    const n = await PurchaseOrder.countDocuments({ owner: ctx.userId, number: { $regex: `^${prefix}` } });
+    const actor = await actorFor(ctx, req);
+    const po = await PurchaseOrder.create({
+      owner: ctx.userId, number: `${prefix}${String(n + 1).padStart(4, '0')}`, supplier: String(req.body.supplier || '').trim().slice(0, 120) || null,
+      note: String(req.body.note || '').trim().slice(0, 500) || undefined, lines, createdByName: actor.staffName,
+    });
+    res.status(201).json({ success: true, data: po });
+  } catch (error) {
+    logger.error('Create PO error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not save the order.' });
+  }
+};
+
+// POST /business/purchase-orders/:id/receive { lines: [{ productId, quantity, unitCost?, lotNumber?, expiryDate? }] }
+// Each received line restocks the product (new lot for tracked items) and is
+// logged in the stock history as a restock with the PO number.
+export const receivePurchaseOrder = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  if (blocked(ctx, res, 'manageInventory')) return;
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Order not found.' });
+  try {
+    // Claim the order first so two people can't receive it twice.
+    const po = await PurchaseOrder.findOneAndUpdate({ _id: req.params.id, owner: ctx.userId, status: 'ordered' }, { $set: { status: 'received', receivedAt: new Date() } }, { new: true });
+    if (!po) return res.status(409).json({ success: false, message: 'This order was already received or cancelled.' });
+    const actor = await actorFor(ctx, req);
+    const given = Array.isArray(req.body.lines) ? req.body.lines : null;
+    let count = 0;
+    for (const line of po.lines) {
+      const g = given ? given.find((x) => String(x.productId) === String(line.product)) : null;
+      const qty = given ? parseInt(g?.quantity, 10) : line.quantity;
+      if (!(qty > 0)) continue;
+      const p = await Product.findOne({ _id: line.product, owner: ctx.userId });
+      if (!p) continue;
+      const c = g && g.unitCost !== undefined && g.unitCost !== '' ? Number(g.unitCost) : line.unitCost;
+      const unitCost = Number.isFinite(c) && c >= 0 ? c : p.costPrice;
+      const updated = await Product.findOneAndUpdate({ _id: p._id, owner: ctx.userId }, { $inc: { quantity: qty }, $set: { costPrice: unitCost } }, { new: true });
+      if (p.trackBatches) {
+        await Batch.create({ owner: ctx.userId, product: p._id, productName: p.name, lotNumber: String(g?.lotNumber || '').trim() || null,
+          expiryDate: g?.expiryDate ? new Date(g.expiryDate) : null, quantity: qty, received: qty, costPrice: unitCost });
+      }
+      await recordMovement({ owner: ctx.userId, product: p._id, productName: p.name, type: 'restock', quantityChange: qty,
+        quantityBefore: updated.quantity - qty, quantityAfter: updated.quantity, unitCost, reason: `${po.number}${g?.lotNumber ? ` · Lot ${g.lotNumber}` : ''}`,
+        staff: actor.staffId, staffName: actor.staffName });
+      line.receivedQty = qty; count += 1;
+    }
+    po.receivedByName = actor.staffName;
+    await po.save();
+    res.json({ success: true, data: po, received: count });
+  } catch (error) {
+    logger.error('Receive PO error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not receive the order.' });
+  }
+};
+
+// POST /business/purchase-orders/:id/cancel
+export const cancelPurchaseOrder = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  if (blocked(ctx, res, 'manageInventory')) return;
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Order not found.' });
+  const po = await PurchaseOrder.findOneAndUpdate({ _id: req.params.id, owner: ctx.userId, status: 'ordered' }, { $set: { status: 'cancelled' } }, { new: true });
+  if (!po) return res.status(409).json({ success: false, message: 'Only open orders can be cancelled.' });
+  res.json({ success: true, data: po });
 };

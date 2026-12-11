@@ -19,7 +19,7 @@ import {
   createSale,
   listSales,
   getSale,
-  addSalePayment, createCreditNote, getCreditNote, startTrial, startDemo, businessSignup,
+  addSalePayment, createCreditNote, getCreditNote, startTrial, startDemo, getReorderList, listPurchaseOrders, createPurchaseOrder, receivePurchaseOrder, cancelPurchaseOrder, businessSignup,
   getControlledRegister,
   getSalesSummary,
   listCustomers,
@@ -68,6 +68,13 @@ router.post('/batches/:batchId/write-off', writeOffBatch);
 // Audit log
 router.get('/movements', listMovements);
 router.get('/controlled-register', getControlledRegister);
+
+// Reorder list + supplier orders
+router.get('/reorder', getReorderList);
+router.get('/purchase-orders', listPurchaseOrders);
+router.post('/purchase-orders', createPurchaseOrder);
+router.post('/purchase-orders/:id/receive', receivePurchaseOrder);
+router.post('/purchase-orders/:id/cancel', cancelPurchaseOrder);
 
 // Clinic use (consumables / drugs used in treatment) + store report
 router.post('/clinic-use', recordClinicUse);

@@ -23,6 +23,7 @@ const productSchema = new mongoose.Schema(
 
     quantity:           { type: Number, default: 0 },     // current stock on hand (roll-up of all active batches when tracked)
     lowStockThreshold:  { type: Number, default: 5, min: 0 },
+    reorderQty:   { type: Number, default: null, min: 0 }, // usual order size (par); empty = ~30 days of use
 
     // Batch / lot + expiry tracking (opt-in per product — a vaccine needs it, a
     // leash doesn't). When on, each restock creates a Batch and sales deplete

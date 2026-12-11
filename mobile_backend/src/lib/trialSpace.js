@@ -8,7 +8,7 @@ export const TRIAL_EMAIL = /@trial\.xpressvet\.invalid$/i;
 
 // Everything a clinic creates, by the field that points at the account.
 const OWNED = {
-  owner: ['Product', 'Sale', 'StockMovement', 'Batch', 'CreditNote', 'DayClose', 'FeeItem'],
+  owner: ['Product', 'Sale', 'StockMovement', 'Batch', 'CreditNote', 'DayClose', 'FeeItem', 'PurchaseOrder'],
   vet: ['Client', 'Patient', 'TreatmentRecord', 'VaccinationRecord', 'LabResult', 'Appointment', 'Hospitalization',
     'SurgeryRecord', 'GroomingRecord', 'ClinicalProcedure', 'Estimate', 'ConsentForm', 'BookingRequest'],
 };
