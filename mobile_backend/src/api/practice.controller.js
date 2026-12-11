@@ -53,7 +53,7 @@ function isAddonActive(professional) {
 }
 
 // Practice/hospital-flow staff permissions (StaffMember.permissions).
-const PRACTICE_PERMS = ['reception', 'clinical', 'lab'];
+const PRACTICE_PERMS = ['reception', 'clinical', 'lab', 'nursing'];
 
 // Resolve the clinic (vet) tenant + the acting person, for BOTH:
 //   • the vet owner (Supabase token via businessAuth → req.user/req.businessOwnerId), and
@@ -85,7 +85,7 @@ export async function requireVet(req, res, { perm = null, ownerOnly = false } = 
     if (ownerOnly) { res.status(403).json({ success: false, message: 'Only the clinic owner can do this.' }); return null; }
     const perms = staff.permissions || {};
     if (perm) {
-      if (!perms[perm]) { res.status(403).json({ success: false, message: "You don't have permission for this step. Ask the clinic owner." }); return null; }
+      if (!(Array.isArray(perm) ? perm.some((p) => perms[p]) : perms[perm])) { res.status(403).json({ success: false, message: "You don't have permission for this step. Ask the clinic owner." }); return null; }
     } else if (!PRACTICE_PERMS.some((p) => perms[p])) {
       res.status(403).json({ success: false, message: 'You do not have access to clinic records.' }); return null;
     }

@@ -71,8 +71,9 @@ export const admitPatient = async (req, res) => {
 };
 
 // POST /hospitalizations/:id/logs  — add a daily care log to a stay
+// Ward notes: the doctor or nursing staff (nurse / vet technician / attendant).
 export const addHospitalizationLog = async (req, res) => {
-  const ctx = await requireVet(req, res, { perm: 'clinical' });
+  const ctx = await requireVet(req, res, { perm: ['clinical', 'nursing'] });
   if (!ctx) return;
   try {
     const stay = await Hospitalization.findOne({ _id: req.params.id, vet: ctx.userId });

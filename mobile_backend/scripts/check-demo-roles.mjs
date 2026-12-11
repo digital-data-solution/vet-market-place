@@ -3,7 +3,7 @@
 // It adds a few test records, so refill afterwards: node scripts/create-demo.mjs --country NG
 // Role check for the demo clinic: who may do what. Prints a grid and every mismatch.
 const B = process.argv[2] || 'http://localhost:5055'; const CC = process.argv[3] || 'NG';
-const ROLES = ['owner', 'reception', 'vet', 'lab', 'cashier'];
+const ROLES = ['owner', 'reception', 'nurse', 'vet', 'lab', 'cashier'];
 const call = async (tok, m, p, body) => {
   const r = await fetch(B + p, { method: m, headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) }, body: body ? JSON.stringify(body) : undefined });
   let j = null; try { j = await r.json(); } catch {}
@@ -11,7 +11,7 @@ const call = async (tok, m, p, body) => {
 };
 const tok = {};
 for (const r of ROLES) { const x = await call(null, 'POST', '/api/v1/business/demo/start', { country: CC, role: r }); tok[r] = x.j?.data?.token; if (!tok[r]) { console.log('LOGIN FAILED', r, x.s, x.j?.message); process.exit(1); } }
-console.log('All 5 role logins OK');
+console.log(`All ${ROLES.length} role logins OK`);
 const O = tok.owner;
 const pats = (await call(O, 'GET', '/api/v1/practice/patients')).j?.data;
 const P = (pats.patients || pats.items || pats)[0]; const pid = P._id;
@@ -21,12 +21,13 @@ const h = (await call(O, 'GET', '/api/v1/practice/hospitalizations?status=admitt
 const sl = (await call(O, 'GET', '/api/v1/business/sales')).j?.data; const sale = (sl.sales || sl.items || sl)[0];
 const br = (await call(O, 'GET', '/api/v1/practice/booking-requests')).j?.data; const breq = (br.items || br.requests || br)[0];
 const ap = (await call(O, 'GET', '/api/v1/practice/appointments')).j?.data;
+const fb = (await call(O, 'GET', '/api/v1/practice/flow')).j?.data; const card = (fb?.active || [])[0];
 console.log('ids', !!pid, !!prod, !!lab, !!hosp, !!sale, !!breq);
 const today = new Date(Date.now() + 2 * 86400000).toISOString();
 // [label, method, path, body, roles that SHOULD be allowed]
 const CHECKS = [
-  ['See patient list', 'GET', '/api/v1/practice/patients', null, 'O R V L'],
-  ['Open a patient record', 'GET', `/api/v1/practice/patients/${pid}/clinical`, null, 'O R V L'],
+  ['See patient list', 'GET', '/api/v1/practice/patients', null, 'O R N V L'],
+  ['Open a patient record', 'GET', `/api/v1/practice/patients/${pid}/clinical`, null, 'O R N V L'],
   ['Register a client', 'POST', '/api/v1/practice/clients', { name: 'Role test client' }, 'O R'],
   ['Register a patient', 'POST', '/api/v1/practice/patients', { client: P.client?._id || P.client, name: 'Role test pet', species: 'Dog' }, 'O R'],
   ['Check a patient in (flow board)', 'POST', '/api/v1/practice/flow/check-in', { patientId: pid }, 'O R V'],
@@ -39,7 +40,7 @@ const CHECKS = [
   ['Issue a health certificate', 'POST', `/api/v1/practice/patients/${pid}/certificates`, { kind: 'health', findings: 'role test' }, 'O V'],
   ['Make an estimate', 'POST', `/api/v1/practice/patients/${pid}/estimates`, { title: 'Role test', lines: [{ name: 'X', unitPrice: 10, quantity: 1 }] }, 'O R V'],
   ['Admit to ward', 'POST', `/api/v1/practice/patients/${pid}/hospitalizations`, { reason: 'role test', ward: 'K9' }, 'O V'],
-  ['Write on ward chart', 'POST', `/api/v1/practice/hospitalizations/${hosp?._id}/logs`, { note: 'role test' }, 'O V'],
+  ['Write on ward chart', 'POST', `/api/v1/practice/hospitalizations/${hosp?._id}/logs`, { note: 'role test' }, 'O N V'],
   ['See lab queue', 'GET', '/api/v1/practice/lab-queue', null, 'O V L'],
   ['Enter a lab result', 'PUT', `/api/v1/practice/lab/${lab?._id}`, { results: 'role test', status: 'normal' }, 'O L'],
   ['Change fee list prices', 'POST', '/api/v1/practice/fees', { name: 'Role test fee', price: 1 }, 'O'],
@@ -53,13 +54,15 @@ const CHECKS = [
   ['Sales summary / profit', 'GET', '/api/v1/business/sales/summary', null, 'O'],
   ['Month report', 'GET', '/api/v1/business/reports/month', null, 'O'],
   ['Close the day', 'POST', '/api/v1/business/reports/close-day', { countedCash: 0 }, 'O'],
-  ['See staff names', 'GET', '/api/v1/business/staff', null, 'O R V L C'],
+  ['See staff names', 'GET', '/api/v1/business/staff', null, 'O R N V L C'],
+  ['Take vitals (triage)', 'POST', `/api/v1/practice/flow/${card?._id}/triage`, { weightKg: 20, temperatureC: 38.6 }, 'O N V'],
+  ['Doctor reads today\'s vitals', 'GET', `/api/v1/practice/patients/${card?.patient?._id}/triage`, null, 'O R N V L'],
   ['DEMO LOCK: add staff login', 'POST', '/api/v1/business/staff', { name: 'x', username: 'demotest' + Date.now(), password: 'abcdef12' }, ''],
   ['DEMO LOCK: change clinic name', 'PUT', '/api/v1/business/reports/business-profile', { headerName: 'hacked' }, ''],
   ['DEMO LOCK: set owner PIN', 'POST', '/api/v1/business/reports/owner-pin', { pin: '1234' }, ''],
   ['DEMO LOCK: upload a file', 'POST', '/api/upload/clinical-file', {}, ''],
 ];
-const ab = { owner: 'O', reception: 'R', vet: 'V', lab: 'L', cashier: 'C' };
+const ab = { owner: 'O', reception: 'R', nurse: 'N', vet: 'V', lab: 'L', cashier: 'C' };
 let bad = 0; const grid = [];
 for (const [label, m, p, body, want] of CHECKS) {
   const row = [label.padEnd(36)];

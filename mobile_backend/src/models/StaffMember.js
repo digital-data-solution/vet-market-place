@@ -29,6 +29,10 @@ const permissionsSchema = new mongoose.Schema(
     reception:       { type: Boolean, default: false }, // register/edit clients & patients
     clinical:        { type: Boolean, default: false }, // treatments, vaccinations (the vet)
     lab:             { type: Boolean, default: false }, // upload lab results
+    // Nursing care: weight & vitals before the doctor (triage), ward notes and
+    // the ward treatment sheet. Given to whoever does that work in this clinic:
+    // nurse, vet technician, attendant, front desk or the vet.
+    nursing:         { type: Boolean, default: false },
   },
   { _id: false },
 );
@@ -66,7 +70,7 @@ const staffSchema = new mongoose.Schema(
     // Shared demo clinic (xpressvetmarketplace.com/demo): which sample role this
     // login is (owner/reception/vet/lab/cashier), its country, and when the
     // clinic was last refilled with sample data (once per local day).
-    demoRole:    { type: String, enum: ['owner', 'reception', 'vet', 'lab', 'cashier', null], default: null },
+    demoRole:    { type: String, enum: ['owner', 'reception', 'nurse', 'vet', 'lab', 'cashier', null], default: null },
     demoCountry: { type: String, default: null },
     demoResetAt: { type: Date, default: null },
 

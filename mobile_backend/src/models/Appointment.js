@@ -33,6 +33,19 @@ const appointmentSchema = new mongoose.Schema({
   checkedInAt: { type: Date, default: null },
   stageAt:     { type: Date, default: null },
   seenByName:  { type: String, trim: true, maxlength: 120, default: null }, // doctor who took the case
+  // Triage: weight + vital signs taken before the doctor (front desk, nurse or
+  // the doctor). Pre-fills the doctor's visit record for this patient.
+  triage: {
+    type: new mongoose.Schema({
+      weightKg: Number, temperatureC: Number, heartRate: Number, respiratoryRate: Number,
+      mucousMembranes: { type: String, trim: true, maxlength: 80 }, crtSec: Number,
+      painScore: Number, bodyConditionScore: Number, bcsScale: { type: Number, enum: [5, 9] },
+      attitude: { type: String, trim: true, maxlength: 80 },
+      notes: { type: String, trim: true, maxlength: 500 },
+      byName: { type: String, trim: true, maxlength: 120 }, at: Date,
+    }, { _id: false }),
+    default: undefined,
+  },
   flowLog: { type: [{ _id: false, stage: String, at: Date, by: String }], default: undefined },
 }, { timestamps: true });
 

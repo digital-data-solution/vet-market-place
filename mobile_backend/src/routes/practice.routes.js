@@ -48,7 +48,7 @@ import {
 } from '../api/practice.schedule.controller.js';
 import businessAuth from '../middlewares/businessAuth.js';
 import { sharePatient, unsharePatient } from '../api/petRecord.controller.js';
-import { getFlowBoard, checkIn, setFlowStage, requestLabs, labQueue, labAlerts, markLabsSeen } from '../api/practice.flow.controller.js';
+import { getFlowBoard, checkIn, setFlowStage, requestLabs, labQueue, labAlerts, markLabsSeen, saveTriage, getTriage } from '../api/practice.flow.controller.js';
 import { addProblem, updateProblem, deleteProblem, issueCertificate } from '../api/practice.records.controller.js';
 import { listBookingRequests, handleBookingRequest } from '../api/practice.booking.controller.js';
 import { listDocuments, createEstimate, updateEstimate, setEstimateStatus, createConsent } from '../api/practice.docs.controller.js';
@@ -111,6 +111,8 @@ router.post('/patients/:id/certificates', issueCertificate);
 router.get('/flow', getFlowBoard);
 router.post('/flow/check-in', checkIn);
 router.post('/flow/:id/stage', setFlowStage);
+router.post('/flow/:id/triage', saveTriage); // weight + vitals before the doctor
+router.get('/patients/:patientId/triage', getTriage);
 router.put('/lab/:id',    updateLabResult);
 router.delete('/lab/:id', deleteLabResult);
 

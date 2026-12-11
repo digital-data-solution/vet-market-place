@@ -27,6 +27,7 @@ const HOUR = 3600000;
 const perms = (ctx) => ctx.staff?.permissions || {};
 const canMove = (ctx) => ctx.isOwner || perms(ctx).reception || perms(ctx).clinical;
 const isDoctor = (ctx) => ctx.isOwner || perms(ctx).clinical;
+const canTriage = (ctx) => ctx.isOwner || perms(ctx).nursing || perms(ctx).clinical;
 const isLab = (ctx) => ctx.isOwner || perms(ctx).lab || perms(ctx).clinical;
 const deny = (res) => res.status(403).json({ success: false, message: "You don't have permission for this step. Ask the clinic owner." });
 
@@ -212,5 +213,58 @@ export const markLabsSeen = async (req, res) => {
   } catch (error) {
     logger.error('markLabsSeen error', { error: error.message });
     res.status(500).json({ success: false, message: 'Failed.' });
+  }
+};
+
+// ── Triage: weight + vital signs before the doctor ──────────────────────────
+// Who takes them is the clinic's choice: front desk, a nurse/vet tech (the
+// 'triage' permission) or the doctor. Stored on the patient's flow-board card;
+// the doctor's new visit record pre-fills from it.
+const num = (v, min, max) => { if (v === '' || v == null) return undefined; const n = Number(v); return Number.isFinite(n) && n >= min && n <= max ? n : NaN; };
+const TRIAGE_NUMS = { weightKg: [0, 3000], temperatureC: [25, 46], heartRate: [5, 400], respiratoryRate: [1, 200], crtSec: [0, 10], painScore: [0, 10], bodyConditionScore: [1, 9] };
+
+// POST /practice/flow/:id/triage { weightKg, temperatureC, heartRate, respiratoryRate, mucousMembranes, crtSec, painScore, bodyConditionScore, bcsScale, attitude, notes }
+export const saveTriage = async (req, res) => {
+  const ctx = await requireVet(req, res);
+  if (!ctx) return;
+  if (!canTriage(ctx)) return deny(res);
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Card not found.' });
+  try {
+    const t = {};
+    for (const [k, [min, max]] of Object.entries(TRIAGE_NUMS)) {
+      const v = num(req.body?.[k], min, max);
+      if (Number.isNaN(v)) return res.status(400).json({ success: false, message: `Check the ${k.replace(/([A-Z])/g, ' $1').toLowerCase()} value.` });
+      if (v !== undefined) t[k] = v;
+    }
+    if ([5, 9].includes(Number(req.body?.bcsScale))) t.bcsScale = Number(req.body.bcsScale);
+    for (const k of ['mucousMembranes', 'attitude', 'notes']) { const v = String(req.body?.[k] || '').trim(); if (v) t[k] = v.slice(0, k === 'notes' ? 500 : 80); }
+    if (!Object.keys(t).length) return res.status(400).json({ success: false, message: 'Enter at least the weight or one vital sign.' });
+    t.byName = ctx.actorName; t.at = new Date();
+    const appt = await Appointment.findOneAndUpdate(
+      { _id: req.params.id, vet: ctx.userId, flowStage: { $in: ACTIVE } },
+      { $set: { triage: t, ...(req.body?.urgent === true ? { priority: 'urgent' } : {}) }, $push: { flowLog: { stage: 'triage', at: t.at, by: ctx.actorName } } },
+      { new: true },
+    ).populate('patient', 'name species breed allergies').lean();
+    if (!appt) return res.status(404).json({ success: false, message: 'This patient is not on the board any more.' });
+    if (t.weightKg && appt.patient?._id) await Patient.updateOne({ _id: appt.patient._id, vet: ctx.userId }, { $set: { weightKg: t.weightKg } });
+    res.json({ success: true, data: appt });
+  } catch (error) {
+    logger.error('saveTriage error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not save the vitals.' });
+  }
+};
+
+// GET /practice/patients/:patientId/triage — today's triage (last 18 h) for the doctor's visit form.
+export const getTriage = async (req, res) => {
+  const ctx = await requireVet(req, res);
+  if (!ctx) return;
+  if (!mongoose.isValidObjectId(req.params.patientId)) return res.json({ success: true, data: null });
+  try {
+    const a = await Appointment.findOne({ vet: ctx.userId, patient: req.params.patientId, 'triage.at': { $gte: new Date(Date.now() - 18 * HOUR) } })
+      .sort({ 'triage.at': -1 }).select('triage').lean();
+    res.json({ success: true, data: a?.triage || null });
+  } catch (error) {
+    logger.error('getTriage error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not load the vitals.' });
   }
 };

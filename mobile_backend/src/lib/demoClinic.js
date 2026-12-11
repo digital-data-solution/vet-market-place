@@ -14,13 +14,14 @@ import { nextInvoiceNo, newInvoiceUuid } from './zatca.js';
 export const DEMO_COUNTRIES = ['NG', 'SA'];
 export const demoEmail = (cc) => `demo-${String(cc).toLowerCase()}@trial.xpressvet.invalid`;
 
-const ALL = { sell: true, viewReports: true, manageInventory: true, adjustStock: true, manageStaff: true, dispense: true, reception: true, clinical: true, lab: true };
-const NONE = { sell: false, viewReports: false, manageInventory: false, adjustStock: false, manageStaff: false, dispense: false, reception: false, clinical: false, lab: false };
+const ALL = { sell: true, viewReports: true, manageInventory: true, adjustStock: true, manageStaff: true, dispense: true, reception: true, clinical: true, lab: true, nursing: true };
+const NONE = { sell: false, viewReports: false, manageInventory: false, adjustStock: false, manageStaff: false, dispense: false, reception: false, clinical: false, lab: false, nursing: false };
 
 // Each demo role and the exact permissions a real clinic would give that person.
 export const DEMO_ROLES = {
   owner:     { perms: ALL, names: { NG: 'Dr Ada (Owner)', SA: 'Dr Mona (Owner)' } },
   reception: { perms: { ...NONE, reception: true }, names: { NG: 'Grace (Reception)', SA: 'Huda (Reception)' } },
+  nurse:     { perms: { ...NONE, nursing: true }, names: { NG: 'Ruth (Nurse / Vet tech)', SA: 'Layla (Nurse / Vet tech)' } },
   vet:       { perms: { ...NONE, clinical: true, dispense: true }, names: { NG: 'Dr Tobi (Vet)', SA: 'Dr Sami (Vet)' } },
   lab:       { perms: { ...NONE, lab: true }, names: { NG: 'Emeka (Lab)', SA: 'Yusuf (Lab)' } },
   cashier:   { perms: { ...NONE, sell: true }, names: { NG: 'Halima (Cashier)', SA: 'Ali (Cashier)' } },
@@ -234,7 +235,7 @@ async function seedDemo(ownerId, cc) {
   const today = (h) => new Date(localDayStart(profile.tzOffsetMinutes) .getTime() + h * 3600000);
   await model('Appointment').insertMany([
     { vet, patient: p4._id, client: p4.client, start: ago(0, 1), type: 'vaccination', reason: 'Booster vaccine', status: 'arrived', flowStage: 'waiting', checkedInAt: ago(0, 0.5), stageAt: ago(0, 0.5), flowLog: [{ stage: 'waiting', at: ago(0, 0.5), by: names.reception }], createdByName: names.reception },
-    { vet, patient: p5._id, client: p5.client, start: ago(0, 1.5), type: 'consultation', reason: 'Not eating', priority: 'urgent', status: 'arrived', flowStage: 'in_consult', checkedInAt: ago(0, 1.2), stageAt: ago(0, 0.8), seenByName: names.vet, flowLog: [{ stage: 'waiting', at: ago(0, 1.2), by: names.reception }, { stage: 'in_consult', at: ago(0, 0.8), by: names.vet }], createdByName: names.reception },
+    { vet, patient: p5._id, client: p5.client, start: ago(0, 1.5), type: 'consultation', reason: 'Not eating', priority: 'urgent', status: 'arrived', flowStage: 'in_consult', checkedInAt: ago(0, 1.2), stageAt: ago(0, 0.8), seenByName: names.vet, triage: { weightKg: S.pets[5].kg, temperatureC: sa ? 38.1 : 39.4, heartRate: sa ? 40 : 180, respiratoryRate: sa ? 14 : 48, mucousMembranes: 'Pink', crtSec: 2, painScore: 2, attitude: 'QAR', notes: 'Not eating for 1 day', byName: names.nurse, at: ago(0, 1) }, flowLog: [{ stage: 'waiting', at: ago(0, 1.2), by: names.reception }, { stage: 'in_consult', at: ago(0, 0.8), by: names.vet }], createdByName: names.reception },
     { vet, patient: p2._id, client: p2.client, start: today(15), type: 'recheck', reason: 'Skin recheck', status: 'confirmed', createdByName: names.reception },
     { vet, patient: p1._id, client: p1.client, start: today(16.5), type: 'consultation', reason: 'Spay consultation', status: 'booked', createdByName: names.reception },
     { vet, patient: p3._id, client: p3.client, start: ahead(1, 2), type: 'farm_visit', reason: 'Recheck flock after treatment', address: S.profile.city, callOutFee: fee('Farm visit'), status: 'booked', createdByName: names.reception },
