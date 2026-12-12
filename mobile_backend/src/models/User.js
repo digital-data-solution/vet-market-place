@@ -157,6 +157,10 @@ const userSchema = new mongoose.Schema({
     seatsPaid:            { type: Number, default: 0 },
     seatRefs:             { type: [String], default: [] },
   },
+  // Set once when the account takes its one 30-day Business Suite free trial
+  // (self-serve button or /business-suite sign-up). Never cleared: one trial per account.
+  businessTrialUsedAt: { type: Date, default: null },
+
   // One-time "try the Business Suite" promo email gate — fires at most once.
   businessPromoSentAt: { type: Date, default: null },
 

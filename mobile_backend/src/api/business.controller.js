@@ -81,7 +81,7 @@ function isAddonActive(user) {
 async function requireOwner(req, res) {
   const ownerId = req.businessOwnerId || req.user?._id || req.user?.id;
   if (!ownerId) { res.status(401).json({ success: false, message: 'Not authorized.' }); return null; }
-  const user = await User.findById(ownerId).select('role email name businessAddon enterpriseHold plan');
+  const user = await User.findById(ownerId).select('role email name businessAddon enterpriseHold plan businessTrialUsedAt');
   if (!user) { res.status(404).json({ success: false, message: 'Business account not found.' }); return null; }
   if (!req.staffActor && !BUSINESS_ROLES.includes(user.role)) {
     res.status(403).json({ success: false, message: 'The Business Suite is available to registered shops, vets and kennels/farms. Complete your business listing first.' });
@@ -242,6 +242,9 @@ export const getBusinessStatus = async (req, res) => {
         today: { count: todaySales[0]?.count || 0, total: (todaySales[0]?.total || 0) - (todayCredits[0]?.total || 0) },
         isStaff: !!ctx.staff,
         permissions: ctx.staff?.permissions || null,
+        // One-tap 30-day trial for existing accounts that never had the Suite.
+        canStartTrial: canSelfTrial(ctx),
+        onSelfTrial: !!ctx.user.businessTrialUsedAt && active && !isRealPayment(ctx.user.businessAddon?.lastPaymentReference),
       },
     });
   } catch (error) {
@@ -1311,7 +1314,7 @@ export const businessSignup = async (req, res) => {
     const until = new Date(Date.now() + 30 * 86400000);
     const user = await User.create({
       supabaseId: data.user.id, name: businessName, email, password: 'supabase_managed', role, businessOnly: true,
-      businessAddon: { activeUntil: until }, plan: { tier: 'clinic', activeUntil: until },
+      businessAddon: { activeUntil: until }, plan: { tier: 'clinic', activeUntil: until }, businessTrialUsedAt: new Date(),
     });
     await BusinessProfile.create({ owner: user._id, headerName: businessName, phone, email, country, ...(COUNTRY_PRESETS[country] || {}) });
     logActivity(user._id, role, 'business.signup', { country });
@@ -1319,6 +1322,53 @@ export const businessSignup = async (req, res) => {
   } catch (error) {
     logger.error('Business signup error', { error: error.message });
     res.status(500).json({ success: false, message: 'Could not create your account. Please try again.' });
+  }
+};
+
+const SELF_TRIAL_DAYS = 30;
+// Eligible: the owner themself (not staff), never trialled, never had the Suite
+// (no add-on date, no payment, no paid tier), and not a demo/trial-link account.
+const isRealPayment = (ref) => !!ref && !/^admin/i.test(String(ref));
+function canSelfTrial(ctx) {
+  const u = ctx?.user;
+  if (!u || ctx.staff) return false;
+  if (u.businessTrialUsedAt) return false;
+  // Already on the Suite right now, or ever paid for it → no trial. An old
+  // admin gift that has expired (e.g. the Oct 2026 3-day trial) does not count.
+  const now = Date.now();
+  if (u.businessAddon?.activeUntil && new Date(u.businessAddon.activeUntil).getTime() > now) return false;
+  if (u.plan?.tier && u.plan.tier !== 'free' && u.plan.activeUntil && new Date(u.plan.activeUntil).getTime() > now) return false;
+  if (isRealPayment(u.businessAddon?.lastPaymentReference) || isRealPayment(u.plan?.lastPaymentReference)) return false;
+  if (/@(trial|demo)\.xpressvet\.invalid$/i.test(u.email || '')) return false;
+  return true;
+}
+
+// POST /business/trial/self — owner only. Starts the one-time 30-day free
+// trial (Clinic plan) for an existing account. Atomic: a double tap or a
+// second device cannot start it twice.
+export const startSelfTrial = async (req, res) => {
+  const ctx = await requireOwner(req, res);
+  if (!ctx) return;
+  if (ctx.staff) return res.status(403).json({ success: false, message: 'Only the clinic owner can start the free trial.' });
+  if (!canSelfTrial(ctx)) return res.status(409).json({ success: false, code: 'NOT_ELIGIBLE', message: 'The free trial has already been used on this account.' });
+  try {
+    const now = new Date();
+    const until = new Date(now.getTime() + SELF_TRIAL_DAYS * 86400000);
+    const updated = await User.findOneAndUpdate(
+      { _id: ctx.userId, businessTrialUsedAt: null, $or: [{ 'businessAddon.activeUntil': null }, { 'businessAddon.activeUntil': { $lte: now } }] },
+      { $set: { businessTrialUsedAt: now, 'businessAddon.activeUntil': until, plan: { tier: 'clinic', activeUntil: until, lastPaymentReference: null } } },
+      { new: true },
+    );
+    if (!updated) return res.status(409).json({ success: false, code: 'NOT_ELIGIBLE', message: 'The free trial has already been used on this account.' });
+    const country = ['NG', 'SA', 'GH'].includes(String(req.body?.country || '').toUpperCase()) ? String(req.body.country).toUpperCase() : 'NG';
+    if (!(await BusinessProfile.exists({ owner: ctx.userId }))) {
+      await BusinessProfile.create({ owner: ctx.userId, headerName: updated.name || 'My clinic', email: updated.email, country, ...(COUNTRY_PRESETS[country] || {}) });
+    }
+    logActivity(ctx.userId, updated.role, 'business.self_trial', { days: SELF_TRIAL_DAYS });
+    res.json({ success: true, data: { activeUntil: until, days: SELF_TRIAL_DAYS } });
+  } catch (error) {
+    logger.error('Self trial error', { error: error.message });
+    res.status(500).json({ success: false, message: 'Could not start the free trial. Please try again.' });
   }
 };
 

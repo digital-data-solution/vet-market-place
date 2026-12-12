@@ -19,7 +19,7 @@ import {
   createSale,
   listSales,
   getSale,
-  addSalePayment, createCreditNote, getCreditNote, startTrial, startDemo, getReorderList, listPurchaseOrders, createPurchaseOrder, receivePurchaseOrder, cancelPurchaseOrder, businessSignup,
+  addSalePayment, createCreditNote, getCreditNote, startTrial, startSelfTrial, startDemo, getReorderList, listPurchaseOrders, createPurchaseOrder, receivePurchaseOrder, cancelPurchaseOrder, businessSignup,
   getControlledRegister,
   getSalesSummary,
   listCustomers,
@@ -48,6 +48,7 @@ router.post('/signup', rateLimit({ windowMs: 60 * 60 * 1000, max: 10, message: {
 router.use(businessAuth);
 
 router.get('/status', getBusinessStatus);
+router.post('/trial/self', noDemo, startSelfTrial); // one-time 30-day trial for existing accounts
 router.post('/pay',        createBusinessPayment);
 router.post('/seats/pay',  createSeatPayment);
 
